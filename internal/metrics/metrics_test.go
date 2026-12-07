@@ -233,7 +233,7 @@ func TestDatabaseModeAndPragmas(t *testing.T) {
 	var version int
 	var dirty bool
 	require.NoError(t, s.db.QueryRow(`SELECT version,dirty FROM schema_migrations`).Scan(&version, &dirty))
-	require.Equal(t, 4, version)
+	require.Equal(t, 5, version)
 	require.False(t, dirty)
 	_, err = s.db.Exec(`INSERT INTO client_user_agent_daily(date,client_family,user_agent,accepted_updates) VALUES('2026-07-21','other',?,1)`, strings.Repeat("a", maxStoredUserAgentBytes+1))
 	require.Error(t, err)
@@ -309,6 +309,7 @@ func TestClientUserAgentActivity(t *testing.T) {
 	s.RecordChallengeUpdate("registration-1", ClientFamilyLego, "Lego/v4.21.0")
 	s.RecordChallengeUpdate("registration-2", ClientFamilyLego, "go-acme/lego/v4.21.0")
 	s.RecordChallengeUpdate("registration-3", ClientFamilyUnknown, "")
+	s.RecordChallengeUpdate("registration-4", ClientFamilyFromUserAgent("goacmedns (linux; amd64)"), "goacmedns (linux; amd64)")
 	require.NoError(t, s.Flush(context.Background()))
 
 	rows, err := s.db.Query(`SELECT client_family,user_agent,accepted_updates FROM client_user_agent_daily ORDER BY client_family,user_agent`)
@@ -327,10 +328,14 @@ func TestClientUserAgentActivity(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	require.Equal(t, []activity{
+		{family: "goacmedns", userAgent: "goacmedns (linux; amd64)", updates: 1},
 		{family: "lego", userAgent: "Lego/v4.21.0", updates: 2},
 		{family: "lego", userAgent: "go-acme/lego/v4.21.0", updates: 1},
 		{family: "unknown", userAgent: "", updates: 1},
 	}, activities)
+	var goACMEDNSUpdates uint64
+	require.NoError(t, s.db.QueryRow(`SELECT accepted_updates FROM client_activity_daily WHERE date='2026-07-21' AND client_family='goacmedns'`).Scan(&goACMEDNSUpdates))
+	require.Equal(t, uint64(1), goACMEDNSUpdates)
 
 	var legoUpdates uint64
 	require.NoError(t, s.db.QueryRow(`SELECT accepted_updates FROM client_activity_daily WHERE date='2026-07-21' AND client_family='lego'`).Scan(&legoUpdates))

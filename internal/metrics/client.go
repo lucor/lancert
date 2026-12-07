@@ -20,6 +20,7 @@ const (
 	ClientFamilyTraefik     ClientFamily = "traefik"
 	ClientFamilyCertbot     ClientFamily = "certbot"
 	ClientFamilyCurl        ClientFamily = "curl"
+	ClientFamilyGoACMEDNS   ClientFamily = "goacmedns"
 	ClientFamilyOther       ClientFamily = "other"
 	ClientFamilyUnknown     ClientFamily = "unknown"
 )
@@ -48,6 +49,8 @@ func ClientFamilyFromUserAgent(userAgent string) ClientFamily {
 		return ClientFamilyLego
 	case containsProduct(ua, "curl"):
 		return ClientFamilyCurl
+	case containsProduct(ua, "goacmedns"):
+		return ClientFamilyGoACMEDNS
 	default:
 		return ClientFamilyOther
 	}
@@ -77,7 +80,8 @@ func normalizeClientFamily(family ClientFamily) ClientFamily {
 	switch family {
 	case ClientFamilyLancertCLI, ClientFamilyACMESh, ClientFamilyCertManager,
 		ClientFamilyCaddy, ClientFamilyLego, ClientFamilyTraefik,
-		ClientFamilyCertbot, ClientFamilyCurl, ClientFamilyOther, ClientFamilyUnknown:
+		ClientFamilyCertbot, ClientFamilyCurl, ClientFamilyGoACMEDNS,
+		ClientFamilyOther, ClientFamilyUnknown:
 		return family
 	case "":
 		return ClientFamilyUnknown
