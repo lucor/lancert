@@ -212,6 +212,19 @@ func TestHealthAndStatus(t *testing.T) {
 	}`, status.Body.String())
 }
 
+func TestSecurityTxt(t *testing.T) {
+	api := newTestAPI(t)
+	response := perform(api.handler, http.MethodGet, "/.well-known/security.txt", nil, nil)
+
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.Equal(t, "text/plain; charset=utf-8", response.Header().Get("Content-Type"))
+	assert.Equal(t, "Contact: mailto:security@lucor.dev\n"+
+		"Expires: 2027-12-01T00:00:00Z\n"+
+		"Preferred-Languages: en, it\n"+
+		"Canonical: https://lancert.dev/.well-known/security.txt\n"+
+		"Policy: https://lucor.dev/projects/#security\n", response.Body.String())
+}
+
 func TestPublicPages(t *testing.T) {
 	api := newTestAPI(t)
 	tests := []struct {

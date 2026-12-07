@@ -23,6 +23,12 @@ const CompatibilityVersion = "2"
 
 const compatibilityHeader = "X-Lancert-API-Version"
 
+const securityTxt = "Contact: mailto:security@lucor.dev\n" +
+	"Expires: 2027-12-01T00:00:00Z\n" +
+	"Preferred-Languages: en, it\n" +
+	"Canonical: https://lancert.dev/.well-known/security.txt\n" +
+	"Policy: https://lucor.dev/projects/#security\n"
+
 // BuildInfo identifies the running binary.
 type BuildInfo struct {
 	Version    string
@@ -69,6 +75,7 @@ func NewWithBuildInfo(store *registration.Store, zone string, snapshot func() me
 	h.mux.HandleFunc("POST /register/{ip}", h.handleRegister)
 	h.mux.HandleFunc("POST /update", h.handleUpdate)
 	h.mux.HandleFunc("GET /health", h.handleHealth)
+	h.mux.HandleFunc("GET /.well-known/security.txt", handleSecurityTxt)
 	h.mux.HandleFunc("GET /status", h.handleStatusRoute)
 	h.mux.HandleFunc("GET /docs", serveHTML(docsTemplate))
 	h.mux.HandleFunc("GET /privacy", serveHTML(privacyTemplate))
@@ -80,6 +87,11 @@ func NewWithBuildInfo(store *registration.Store, zone string, snapshot func() me
 	h.mux.Handle("GET /assets/", http.HandlerFunc(serveAssets))
 	h.mux.HandleFunc("GET /{$}", serveHTML(indexTemplate))
 	return h
+}
+
+func handleSecurityTxt(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, securityTxt)
 }
 
 // ServeHTTP implements http.Handler.
