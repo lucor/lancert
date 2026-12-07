@@ -81,6 +81,27 @@ func register(t *testing.T, api testAPI) registrationResponse {
 	return registered
 }
 
+func TestHomepageSupportSectionsAndLinks(t *testing.T) {
+	api := newTestAPI(t)
+	response := perform(api.handler, http.MethodGet, "/", nil, nil)
+	require.Equal(t, http.StatusOK, response.Code)
+
+	body := response.Body.String()
+	usingIndex := strings.Index(body, `<h2 id="community-title">Using Lancert?</h2>`)
+	supportIndex := strings.Index(body, `<h2 id="support-lancert-title">Support Lancert</h2>`)
+	letsEncryptIndex := strings.Index(body, `<h2 id="support-title">Support Let’s Encrypt</h2>`)
+	require.NotEqual(t, -1, usingIndex)
+	require.NotEqual(t, -1, supportIndex)
+	require.NotEqual(t, -1, letsEncryptIndex)
+	assert.Less(t, usingIndex, supportIndex)
+	assert.Less(t, supportIndex, letsEncryptIndex)
+
+	assert.Contains(t, body, `Lancert is a free and independent open source project.`)
+	assert.Contains(t, body, `If you find Lancert useful, you can support its development, maintenance, and infrastructure through <a href="https://github.com/sponsors/lucor">GitHub Sponsors</a> or <a href="https://liberapay.com/lucor">Liberapay</a>.`)
+	assert.NotContains(t, body, `support-links`)
+	assert.NotContains(t, body, `https://lucor.dev/projects/#funding`)
+}
+
 func TestRegisterContract(t *testing.T) {
 	api := newTestAPI(t)
 	response := perform(api.handler, http.MethodPost, "/register/192.168.1.50", nil, map[string]string{"Accept-Encoding": "gzip"})

@@ -445,7 +445,7 @@
   /* ── COMMUNITY AND SUPPORT ── */
   .community-support {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 24px;
     max-width: 1040px;
     margin: 0 auto;
@@ -493,8 +493,12 @@
   .support-link:hover { opacity: 0.85; text-decoration: none; }
 
   /* ── RESPONSIVE ── */
+  @media (max-width: 900px) {
+    .community-support { grid-template-columns: 1fr; }
+  }
+
   @media (max-width: 640px) {
-    .community-support { grid-template-columns: 1fr; gap: 16px; padding: 0 20px 56px; }
+    .community-support { gap: 16px; padding: 0 20px 56px; }
     .hero { padding: 56px 20px 48px; }
     .hero h1 { font-size: 38px; }
     .hero .subtitle { font-size: 16px; }
@@ -736,6 +740,11 @@
     <h2 id="community-title">Using Lancert?</h2>
     <p>Tell us how you use Lancert in your homelab, local development environment, or self-hosted setup.</p>
     <a class="support-link" href="https://github.com/lucor/lancert/discussions/categories/show-and-tell">Show and tell on GitHub</a>
+  </section>
+  <section class="support-card" aria-labelledby="support-lancert-title">
+    <h2 id="support-lancert-title">Support Lancert</h2>
+    <p>Lancert is a free and independent open source project.</p>
+    <p>If you find Lancert useful, you can support its development, maintenance, and infrastructure through <a href="https://github.com/sponsors/lucor">GitHub Sponsors</a> or <a href="https://liberapay.com/lucor">Liberapay</a>.</p>
   </section>
   <section class="support-card" aria-labelledby="support-title">
     <h2 id="support-title">Support Let’s Encrypt</h2>
