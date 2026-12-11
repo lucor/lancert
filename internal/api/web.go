@@ -73,9 +73,11 @@ type statusPageData struct {
 	Commit                   string
 	UsageAvailable           bool
 	MetricsAvailable         bool
+	MetricsDegraded          bool
 	MetricsUpdatedAt         time.Time
 	Usage                    registration.Usage
 	RegistrationChart        []usageChartPoint
+	Growth                   growthChart
 	DNSChart                 []usageChartPoint
 	IPv4AddressBlocks        []networkUsageView
 	IPv6AddressBlocks        []networkUsageView
@@ -176,6 +178,7 @@ func (h *Handler) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 		Version:                  h.build.Version,
 		Commit:                   h.build.CommitHash,
 		MetricsAvailable:         !snapshot.Unavailable,
+		MetricsDegraded:          snapshot.Degraded,
 		MetricsUpdatedAt:         snapshot.FreshAt,
 		Certificates7D:           snapshot.Certificates7D,
 		Reissued7D:               snapshot.Reissued7D,
@@ -187,24 +190,24 @@ func (h *Handler) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 		CertificateMonitorError:  snapshot.CertificateMonitorError != "",
 		ClientFamilies:           snapshot.ClientFamilies,
 	}
-	if !h.operational() || snapshot.Unavailable || snapshot.Degraded {
+	if !h.operational() {
 		data.Status = "degraded"
 	}
 	if h.store != nil {
 		usage, err := h.store.UsageStats(r.Context())
 		if err != nil {
-			data.Status = "degraded"
 			slog.Error("load registration usage", "error", err)
 		} else {
 			data.UsageAvailable = true
 			data.Usage = usage
 			data.ActivationRate, data.NewHostnames7D, data.NewHostnames30D = adoptionSummary(usage, snapshot.FreshAt)
-			data.RegistrationChart, data.DNSChart = usageCharts(usage.Daily, snapshot.DailyLookups, snapshot.FreshAt)
+			data.Growth = registrationGrowth(usage.Daily, time.Now(), "all")
 			data.IPv4AddressBlocks = networkUsageViews(usage.Blocks, totalHostnames(usage.Blocks), nil)
 			data.IPv6AddressBlocks = networkUsageViews(usage.IPv6Blocks, totalHostnames(usage.IPv6Blocks), nil)
 			data.IPv4UsageTables, data.IPv6UsageTables = usageTables(usage, snapshot.RegistrationLookups30D, 10)
 		}
 	}
+	data.RegistrationChart, data.DNSChart = usageCharts(data.Usage.Daily, snapshot.DailyLookups, snapshot.FreshAt)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Add("Vary", "Host")
 	if err := statusTemplate.Execute(w, data); err != nil {

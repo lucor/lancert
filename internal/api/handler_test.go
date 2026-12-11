@@ -270,7 +270,7 @@ func TestPublicPages(t *testing.T) {
 		{"/docs/cli", []string{"CLI Quickstart", "Install the CLI", "brew install lucor/tap/lancert", "go install go.lucor.dev/lancert-cli/cmd/lancert@latest", `aria-label="Target address"`, `aria-controls="target-discovery"`, `aria-selected="true">Discover`, "Detected private IP addresses:", "172.17.15.11 (utun4)", "192.168.0.9  (en0)", "Choose the address where your application is reachable, then run:", "lancert &lt;address&gt;", "lancert 192.168.1.50", "lancert fd12:3456:789a:1::25", "Let’s Encrypt", "rate limits", "lancert renew", "Prefer another ACME client"}, nil},
 		{"/docs/acme-clients", []string{"Use your own ACME client", "Register the target IP", "one-time-secret", "Certbot", "Lego", "acme.sh", "Caddy", "Nginx", "Traefik", "Renew the certificate"}, nil},
 		{"/docs/api", []string{"api-reference", `data-url="/openapi.yaml"`, "Lancert v2"}, nil},
-		{"/status", []string{"lancert status", "Adoption", "Registered hostnames", "DNS-01 active", "New hostnames", "With a Let's Encrypt certificate", "Address patterns", "IPv4", "IPv6 ULA", "IPv4 /24", "IPv6 /64", "ACME client activity", "Certificate activity", "lancert-cli", "42"}, map[string]string{"Accept": "text/html"}},
+		{"/status", []string{"lancert status", "Overview", "Adoption", "Registered hostnames", "DNS-01 active", "New hostnames", "With a Let's Encrypt certificate", "Network insights", "IPv4", "IPv6 ULA", "IPv4 /24", "IPv6 /64", "ACME client activity", "Certificate activity", "lancert-cli", "42"}, map[string]string{"Accept": "text/html"}},
 		{"/openapi.yaml", []string{"openapi: 3.1.0", "/register/{ip}", "/update"}, nil},
 	}
 	for _, test := range tests {
@@ -307,9 +307,52 @@ func TestStatusDNSActivityShowsDailyQueries(t *testing.T) {
 	response := perform(api.handler, http.MethodGet, "/status", nil, map[string]string{"Accept": "text/html"})
 
 	require.Equal(t, http.StatusOK, response.Code)
-	assert.Contains(t, response.Body.String(), "Daily queries over the last 30 days.")
+	assert.Contains(t, response.Body.String(), "The latest day may be partial.")
 	assert.Contains(t, response.Body.String(), `aria-label="Jul 30: 42 DNS queries"`)
 	assert.NotContains(t, response.Body.String(), `class="chart-total"`)
+}
+
+func TestStatusGrowthRangeSelection(t *testing.T) {
+	api := newTestAPI(t)
+	headers := map[string]string{"Accept": "text/html"}
+	empty := perform(api.handler, http.MethodGet, "/status", nil, headers)
+	require.Equal(t, http.StatusOK, empty.Code)
+	assert.Contains(t, empty.Body.String(), "No registration history is available yet.")
+	register(t, api)
+
+	for _, window := range []string{"all", "30", "90"} {
+		t.Run(window, func(t *testing.T) {
+			path := "/status"
+			if window != "all" {
+				path += "?growth=" + window
+			}
+			response := perform(api.handler, http.MethodGet, path, nil, headers)
+			require.Equal(t, http.StatusOK, response.Code)
+			body := response.Body.String()
+			assert.NotContains(t, body, `href="?growth=`)
+			assert.Contains(t, body, `aria-label="Cumulative registered hostnames from 1 to 1"`)
+			assert.Contains(t, body, `class="growth-plot" viewBox="0 10 600 140" preserveAspectRatio="none"`)
+			assert.NotContains(t, body, "growth-axis")
+			assert.NotContains(t, body, "Show data")
+			assert.Less(t, strings.Index(body, "<h3>New hostnames</h3>"), strings.Index(body, `<h3 id="growth">Hostnames over time</h3>`))
+			assert.NotContains(t, body, `<h3 id="growth">Hostnames over time</h3><p>`)
+		})
+	}
+}
+
+func TestStatusPageSeparatesMetricAvailabilityFromServiceHealth(t *testing.T) {
+	api := newTestAPI(t)
+	handler := New(api.store, "lancert.dev.", func() metrics.Snapshot {
+		return metrics.Snapshot{
+			Unavailable: true,
+			Degraded:    true,
+		}
+	}, nil)
+	response := perform(handler, http.MethodGet, "/status", nil, map[string]string{"Accept": "text/html"})
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), "Service operational")
+	assert.Contains(t, response.Body.String(), "Some aggregate usage data is currently unavailable.")
+	assert.NotContains(t, response.Body.String(), "<h2>DNS activity</h2>")
 }
 
 func TestSiteNavigationAndFooter(t *testing.T) {

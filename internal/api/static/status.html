@@ -90,6 +90,11 @@
     .bar:last-child .tooltip { right: 0; left: auto; transform: translate(0, 4px); }
     .bar:last-child:hover .tooltip, .bar:last-child:focus-visible .tooltip { transform: translate(0, 0); }
     .chart-axis { display: flex; justify-content: space-between; margin-top: 8px; color: var(--muted); font-size: 11px; }
+    .chart-ranges { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 0; }
+    .chart-ranges [aria-current] { color: var(--ink); font-weight: 700; text-decoration: underline; }
+    .growth-plot { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; color: var(--lan); }
+    .address-family > summary { cursor: pointer; color: var(--ink); font-weight: 650; margin-bottom: 12px; }
+    td code { overflow-wrap: anywhere; }
 
     .block-chart { display: grid; gap: 18px; padding: 24px; border: 1px solid var(--line); border-radius: 10px; }
     .block-chart-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 160px; align-items: center; gap: 16px; }
@@ -150,20 +155,25 @@
           {{if not .MetricsUpdatedAt.IsZero}}<p class="updated">Metrics updated {{.MetricsUpdatedAt.Format "2 Jan 2006 15:04 UTC"}}</p>{{end}}
           {{if not .Usage.Since.IsZero}}<p class="updated">Usage statistics since {{.Usage.Since.Format "2 January 2006"}}.</p>{{end}}
         </div>
-        {{if or (not .UsageAvailable) (not .MetricsAvailable)}}<p class="notice">Some aggregate usage data is currently unavailable. Registration and authoritative DNS continue to operate independently.</p>{{end}}
+        {{if or (not .UsageAvailable) (not .MetricsAvailable)}}<p class="notice">Some aggregate usage data is currently unavailable.</p>{{else if .MetricsDegraded}}<p class="notice">Some aggregate usage data may be delayed.</p>{{end}}
       </header>
 
       {{if .UsageAvailable}}
-      <section>
-        <div class="section-heading">
-          <h2>Adoption</h2>
-          <p>Registration and DNS-01 activation across Lancert hostnames.</p>
-        </div>
+      <section aria-labelledby="overview">
+        <div class="section-heading"><h2 id="overview">Overview</h2></div>
         <div class="cards">
           <article class="card"><div class="card-label">Registered hostnames</div><div class="value">{{.Usage.Hostnames}}</div><p class="context">Successful hostname requests</p></article>
           <article class="card"><div class="card-label">DNS-01 active</div><div class="value">{{.Usage.ACMEActiveHostnames}}</div><p class="context">{{.ActivationRate}} of registered hostnames</p></article>
           <article class="card"><div class="card-label">New hostnames</div><div class="value">{{.NewHostnames7D}}</div><p class="context">Last 7 days · {{.NewHostnames30D}} in 30 days</p></article>
           <article class="card"><div class="card-label">With a Let's Encrypt certificate</div><div class="value">{{if .CertificateBootstrapDone}}{{.LEAdoptedHostnames}}{{else}}—{{end}}</div><p class="context">{{if .CertificateBootstrapDone}}Registered hostnames{{else}}Certificate data pending{{end}}</p></article>
+        </div>
+      </section>
+      {{end}}
+      {{if .UsageAvailable}}
+      <section>
+        <div class="section-heading">
+          <h2>Adoption</h2>
+          <p>Registration and DNS-01 activation across Lancert hostnames.</p>
         </div>
         <div class="chart-panel">
           <div class="chart-header"><div><h3>New hostnames</h3><p>Successful registrations over the last 30 days.</p></div></div>
@@ -174,54 +184,24 @@
             <div class="chart-axis"><span>{{(index .RegistrationChart 0).Label}}</span><span>{{(index .RegistrationChart 29).Label}}</span></div>
           </div>
         </div>
-      </section>
-
-      {{end}}
-
-      {{if .MetricsAvailable}}
-      <section>
-        <div class="section-heading">
-          <h2>DNS activity</h2>
-          <p>Authoritative queries whose owners map to existing Lancert hostnames. Unknown-name traffic is excluded.</p>
-        </div>
         <div class="chart-panel">
-          <div class="chart-header"><div><h3>DNS queries</h3><p>Daily queries over the last 30 days.</p></div></div>
-          <div class="bar-chart" role="img" aria-label="Daily DNS queries for existing Lancert hostnames over the last 30 days">
-            <div class="bar-plot"><span class="gridline"></span><span class="gridline"></span><span class="gridline"></span><div class="bars">
-              {{range .DNSChart}}<div class="bar" style="--bar-height: {{.Height}}%" tabindex="0" aria-label="{{.Label}}: {{.Queries}} DNS queries"><span class="tooltip"><strong>{{.Label}}</strong>{{.Queries}} queries</span></div>{{end}}
-            </div></div>
-            <div class="chart-axis"><span>{{(index .DNSChart 0).Label}}</span><span>{{(index .DNSChart 29).Label}}</span></div>
+          <div class="chart-header"><div><h3 id="growth">Hostnames over time</h3></div></div>
+          {{if .Growth.Points}}
+          <div class="bar-chart">
+            <div class="bar-plot">
+              <span class="gridline"></span><span class="gridline"></span><span class="gridline"></span>
+              <svg class="growth-plot" viewBox="0 10 600 140" preserveAspectRatio="none" role="img" aria-label="Cumulative registered hostnames from {{.Growth.FirstTotal}} to {{.Growth.MaxTotal}}">
+                <polyline points="{{.Growth.Line}}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/>
+              </svg>
+            </div>
+            <div class="chart-axis"><span>{{.Growth.Since}}</span><span>{{.Growth.End}} UTC</span></div>
           </div>
+          {{else}}
+          <p class="empty">No registration history is available yet.</p>
+          {{end}}
         </div>
-        {{if .UsageAvailable}}
-        <div class="address-family">
-          <h3>IPv4</h3>
-          <p class="table-note">Registered IPv4 targets and their /24 networks.</p>
-          <div class="tables">
-            <div><h3>Queries by network</h3>{{if .IPv4UsageTables.DNSPrefixes}}<div class="table-wrap"><table><thead><tr><th>Network</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv4UsageTables.DNSPrefixes}}<tr><td><code>{{.Network}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv4 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
-            <div><h3>Queries by address</h3>{{if .IPv4UsageTables.DNSIPs}}<div class="table-wrap"><table><thead><tr><th>Address</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv4UsageTables.DNSIPs}}<tr><td><code>{{.IP}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv4 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
-          </div>
-        </div>
-        <div class="address-family">
-          <h3>IPv6 ULA</h3>
-          <p class="table-note">Registered ULA targets and their /64 networks.</p>
-          <div class="tables">
-            <div><h3>Queries by network</h3>{{if .IPv6UsageTables.DNSPrefixes}}<div class="table-wrap"><table><thead><tr><th>Network</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv6UsageTables.DNSPrefixes}}<tr><td><code>{{.Network}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv6 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
-            <div><h3>Queries by address</h3>{{if .IPv6UsageTables.DNSIPs}}<div class="table-wrap"><table><thead><tr><th>Address</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv6UsageTables.DNSIPs}}<tr><td><code>{{.IP}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv6 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
-          </div>
-        </div>
-        {{end}}
       </section>
-      {{end}}
 
-      {{if .ClientFamilies}}
-      <section>
-        <div class="section-heading">
-          <h2>ACME client activity</h2>
-          <p>Accepted DNS-01 updates by detected client family.</p>
-        </div>
-        <div class="table-wrap"><table><thead><tr><th>Client family</th><th class="numeric">Accepted updates</th></tr></thead><tbody>{{range .ClientFamilies}}<tr><td><code>{{.ClientFamily}}</code></td><td class="numeric">{{.AcceptedUpdates}}</td></tr>{{end}}</tbody></table></div>
-      </section>
       {{end}}
 
       {{if .MetricsAvailable}}
@@ -246,14 +226,42 @@
       </section>
       {{end}}
 
+      {{if .MetricsAvailable}}
+      <section>
+        <div class="section-heading">
+          <h2>DNS activity</h2>
+          <p>Authoritative queries whose owners map to existing Lancert hostnames. Unknown-name traffic is excluded.</p>
+        </div>
+        <div class="chart-panel">
+          <div class="chart-header"><div><h3>DNS queries</h3><p>Daily queries over the last 30 calendar days (UTC). The latest day may be partial.</p></div></div>
+          <div class="bar-chart" role="img" aria-label="Daily DNS queries for existing Lancert hostnames over the last 30 days">
+            <div class="bar-plot"><span class="gridline"></span><span class="gridline"></span><span class="gridline"></span><div class="bars">
+              {{range .DNSChart}}<div class="bar" style="--bar-height: {{.Height}}%" tabindex="0" aria-label="{{.Label}}: {{.Queries}} DNS queries"><span class="tooltip"><strong>{{.Label}}</strong>{{.Queries}} queries</span></div>{{end}}
+            </div></div>
+            <div class="chart-axis"><span>{{(index .DNSChart 0).Label}}</span><span>{{(index .DNSChart 29).Label}}</span></div>
+          </div>
+        </div>
+      </section>
+      {{end}}
+
+      {{if .ClientFamilies}}
+      <section>
+        <div class="section-heading">
+          <h2>ACME client activity</h2>
+          <p>Accepted DNS-01 updates by detected client family. Counts represent updates rather than users, installations, or issued certificates.</p>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>Client family</th><th class="numeric">Accepted updates</th></tr></thead><tbody>{{range .ClientFamilies}}<tr><td><code>{{.ClientFamily}}</code></td><td class="numeric">{{.AcceptedUpdates}}</td></tr>{{end}}</tbody></table></div>
+      </section>
+      {{end}}
+
       {{if .UsageAvailable}}
       <section>
         <div class="section-heading">
-          <h2>Address patterns</h2>
+          <h2>Network insights</h2>
           <p>Requested private IPv4 and ULA IPv6 ranges and addresses.</p>
         </div>
-        <div class="address-family">
-          <h3>IPv4</h3>
+        <details class="address-family" name="address-family" open>
+          <summary>IPv4</summary>
           <div class="block-chart" role="img" aria-label="Hostname registrations by private IPv4 address range">
             {{range .IPv4AddressBlocks}}<div class="block-chart-row"><span class="block-chart-label">{{.Network}}</span><span class="block-chart-track"><span class="block-chart-fill" style="width: {{.Width}}%"></span></span><span class="block-chart-value"><strong>{{.Hostnames}}</strong> hostnames · {{.PrivateIPs}} IPs</span></div>{{end}}
           </div>
@@ -261,9 +269,16 @@
             <div><h3>Local network ranges</h3><p class="table-note">The most requested IPv4 /24 networks.</p>{{if .IPv4UsageTables.TopPrefixes}}<div class="table-wrap"><table><thead><tr><th>Network</th><th class="numeric">Hostnames</th><th class="numeric">IPs</th></tr></thead><tbody>{{range .IPv4UsageTables.TopPrefixes}}<tr><td><code>{{.Network}}</code></td><td class="numeric">{{.Hostnames}}</td><td class="numeric">{{.PrivateIPs}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv4 registrations yet.</p>{{end}}</div>
             <div><h3>Private IPv4 addresses</h3><p class="table-note">The most requested IPv4 addresses and their DNS-01 activity.</p>{{if .IPv4UsageTables.TopIPs}}<div class="table-wrap"><table><thead><tr><th>Address</th><th class="numeric">Hostnames</th><th class="numeric">DNS-01 active</th></tr></thead><tbody>{{range .IPv4UsageTables.TopIPs}}<tr><td><code>{{.IP}}</code></td><td class="numeric">{{.Hostnames}}</td><td class="numeric">{{.ACMEActiveHostnames}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv4 registrations yet.</p>{{end}}</div>
           </div>
-        </div>
-        <div class="address-family">
-          <h3>IPv6 ULA</h3>
+          {{if .MetricsAvailable}}
+          <div class="tables">
+            <div><h3>Queries by network</h3>{{if .IPv4UsageTables.DNSPrefixes}}<div class="table-wrap"><table><thead><tr><th>Network</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv4UsageTables.DNSPrefixes}}<tr><td><code>{{.Network}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv4 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
+            <div><h3>Queries by address</h3>{{if .IPv4UsageTables.DNSIPs}}<div class="table-wrap"><table><thead><tr><th>Address</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv4UsageTables.DNSIPs}}<tr><td><code>{{.IP}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv4 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
+          </div>
+
+          {{end}}
+        </details>
+        <details class="address-family" name="address-family">
+          <summary>IPv6 ULA</summary>
           <div class="block-chart" role="img" aria-label="Hostname registrations by private IPv6 address range">
             {{range .IPv6AddressBlocks}}<div class="block-chart-row"><span class="block-chart-label">{{.Network}}</span><span class="block-chart-track"><span class="block-chart-fill" style="width: {{.Width}}%"></span></span><span class="block-chart-value"><strong>{{.Hostnames}}</strong> hostnames · {{.PrivateIPs}} IPs</span></div>{{end}}
           </div>
@@ -271,7 +286,14 @@
             <div><h3>Local network ranges</h3><p class="table-note">The most requested IPv6 /64 networks.</p>{{if .IPv6UsageTables.TopPrefixes}}<div class="table-wrap"><table><thead><tr><th>Network</th><th class="numeric">Hostnames</th><th class="numeric">IPs</th></tr></thead><tbody>{{range .IPv6UsageTables.TopPrefixes}}<tr><td><code>{{.Network}}</code></td><td class="numeric">{{.Hostnames}}</td><td class="numeric">{{.PrivateIPs}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv6 registrations yet.</p>{{end}}</div>
             <div><h3>Private IPv6 addresses</h3><p class="table-note">The most requested ULA addresses and their DNS-01 activity.</p>{{if .IPv6UsageTables.TopIPs}}<div class="table-wrap"><table><thead><tr><th>Address</th><th class="numeric">Hostnames</th><th class="numeric">DNS-01 active</th></tr></thead><tbody>{{range .IPv6UsageTables.TopIPs}}<tr><td><code>{{.IP}}</code></td><td class="numeric">{{.Hostnames}}</td><td class="numeric">{{.ACMEActiveHostnames}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv6 registrations yet.</p>{{end}}</div>
           </div>
-        </div>
+          {{if .MetricsAvailable}}
+          <div class="tables">
+            <div><h3>Queries by network</h3>{{if .IPv6UsageTables.DNSPrefixes}}<div class="table-wrap"><table><thead><tr><th>Network</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv6UsageTables.DNSPrefixes}}<tr><td><code>{{.Network}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv6 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
+            <div><h3>Queries by address</h3>{{if .IPv6UsageTables.DNSIPs}}<div class="table-wrap"><table><thead><tr><th>Address</th><th class="numeric">DNS queries</th></tr></thead><tbody>{{range .IPv6UsageTables.DNSIPs}}<tr><td><code>{{.IP}}</code></td><td class="numeric">{{.DNSQueries30D}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">No IPv6 DNS queries for existing hostnames in the last 30 days.</p>{{end}}</div>
+          </div>
+
+          {{end}}
+        </details>
       </section>
       {{end}}
     </main>
