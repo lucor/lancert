@@ -81,6 +81,15 @@ func register(t *testing.T, api testAPI) registrationResponse {
 	return registered
 }
 
+func TestHomepagePublicSuffixFAQ(t *testing.T) {
+	api := newTestAPI(t)
+	response := perform(api.handler, http.MethodGet, "/", nil, nil)
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), "Is lancert.dev on the Public Suffix List?")
+	assert.Contains(t, response.Body.String(), `href="https://publicsuffix.org/"`)
+	assert.Contains(t, response.Body.String(), "helping isolate cookies between different Lancert hostnames")
+}
+
 func TestHomepageSupportSectionsAndLinks(t *testing.T) {
 	api := newTestAPI(t)
 	response := perform(api.handler, http.MethodGet, "/", nil, nil)

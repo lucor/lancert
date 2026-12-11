@@ -713,6 +713,10 @@
       <p>No. Lancert assigns a hostname under <code>lancert.dev</code>. You can build the same standard DNS-01 flow with your own domain and DNS provider if you prefer.</p>
     </details>
     <details>
+      <summary>Is lancert.dev on the Public Suffix List?</summary>
+      <p>Yes. <code>lancert.dev</code> is listed in the PRIVATE section of the <a href="https://publicsuffix.org/">Public Suffix List</a> (PSL). Browsers using an updated version of the list prevent sites from setting cookies for all of <code>lancert.dev</code>, helping isolate cookies between different Lancert hostnames.</p>
+    </details>
+    <details>
       <summary>Do I have to use the Lancert CLI?</summary>
       <p>No. You can use Lego, Certbot, acme.sh, or another client that supports an acme-dns-compatible API. This requires a few extra setup steps.</p>
     </details>
