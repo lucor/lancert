@@ -136,7 +136,7 @@ func (s *Server) acceptQuery(msg *dns.Msg) dns.MsgAcceptAction {
 func (s *Server) handleQuery(_ context.Context, w dns.ResponseWriter, request *dns.Msg) {
 	started := time.Now()
 	// Reuse the request so WriteTo returns its buffer to the server pool.
-	response := dnsutil.SetReply(request, request)
+	response := dnsutil.SetReply(request)
 	response.Authoritative = true
 
 	var registrationID string

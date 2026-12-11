@@ -201,6 +201,20 @@ func TestRejectsMultipleQuestions(t *testing.T) {
 	assert.Equal(t, uint16(0), binary.BigEndian.Uint16(response[6:8]))
 }
 
+func TestMaximumLengthDNSName(t *testing.T) {
+	_, addr, _ := startTestServer(t, nil)
+	name := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." +
+		strings.Repeat("c", 63) + "." + strings.Repeat("d", 49) + "." + testZone
+	// The presentation name has 254 bytes, including the trailing dot;
+	// its wire representation occupies the maximum 255 octets.
+	require.Len(t, name, 254)
+	response := query(t, addr, name, dns.TypeA)
+	assert.True(t, response.Authoritative)
+	assert.Equal(t, uint16(dns.RcodeNameError), response.Rcode)
+	require.Len(t, response.Question, 1)
+	assert.Equal(t, name, response.Question[0].Header().Name)
+}
+
 func TestRegisteredAOwners(t *testing.T) {
 	_, addr, _ := startTestServer(t, nil)
 	for _, name := range []string{
