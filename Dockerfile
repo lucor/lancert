@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine3.24 AS builder
+FROM golang:1.27.5-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
 
 WORKDIR /build
 
@@ -19,7 +19,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
 
 RUN mkdir /data && chown 65532:65532 /data
 
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 COPY --from=builder /build/lancert /usr/local/bin/lancert
 COPY --from=builder /build/healthcheck /usr/local/bin/healthcheck
