@@ -21,6 +21,8 @@ func TestRateLimiterScopesClientIPs(t *testing.T) {
 	assert.True(t, limiter.Allow("b"))
 }
 
+// TestLimitsApplyIndependentEndpointBucketsPerClientIP checks each mutation's
+// burst and retry policy, including isolation from other endpoints and clients.
 func TestLimitsApplyIndependentEndpointBucketsPerClientIP(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -50,5 +52,14 @@ func TestLimitsApplyIndependentEndpointBucketsPerClientIP(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, limited.Code)
 	assert.Equal(t, UpdateRetryAfter, limited.Header().Get("Retry-After"))
 	assert.Equal(t, http.StatusCreated, request("b", "/update").Code)
+
+	for range UpdateBurst {
+		assert.Equal(t, http.StatusCreated, request("a", "/disable").Code)
+	}
+	limited = request("a", "/disable")
+	assert.Equal(t, http.StatusTooManyRequests, limited.Code)
+	assert.Equal(t, UpdateRetryAfter, limited.Header().Get("Retry-After"))
+	assert.JSONEq(t, `{"error":"rate_limited"}`, limited.Body.String())
+	assert.Equal(t, http.StatusCreated, request("b", "/disable").Code)
 	assert.Equal(t, http.StatusCreated, request("a", "/unlimited").Code)
 }

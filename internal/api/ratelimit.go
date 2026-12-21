@@ -87,6 +87,7 @@ func (rl *RateLimiter) cleanup(ctx context.Context) {
 type Limits struct {
 	registration *RateLimiter
 	update       *RateLimiter
+	disable      *RateLimiter
 }
 
 // NewLimits creates the simple first-release policy. Client IPs are exact
@@ -95,11 +96,12 @@ func NewLimits(ctx context.Context) *Limits {
 	return &Limits{
 		registration: NewRateLimiter(ctx, rate.Limit(1), RegistrationBurst),
 		update:       NewRateLimiter(ctx, rate.Limit(1), UpdateBurst),
+		disable:      NewRateLimiter(ctx, rate.Limit(1), UpdateBurst),
 	}
 }
 
 // Middleware applies the matching endpoint policy before request parsing or
-// authentication. Both buckets use the exact client IP hash as their key.
+// authentication. Each bucket uses the exact client IP hash as its key.
 func (l *Limits) Middleware(next http.Handler) http.Handler {
 	if l == nil {
 		return next
@@ -124,6 +126,12 @@ func (l *Limits) Middleware(next http.Handler) http.Handler {
 			}
 		case r.URL.Path == "/update":
 			if !l.update.Allow(clientIP) {
+				w.Header().Set("Retry-After", UpdateRetryAfter)
+				writeError(w, http.StatusTooManyRequests, "rate_limited")
+				return
+			}
+		case r.URL.Path == "/disable":
+			if !l.disable.Allow(clientIP) {
 				w.Header().Set("Retry-After", UpdateRetryAfter)
 				writeError(w, http.StatusTooManyRequests, "rate_limited")
 				return

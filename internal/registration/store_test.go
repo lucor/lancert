@@ -274,6 +274,8 @@ func TestRegisterSkipsStaticCNAMENamespaces(t *testing.T) {
 	assert.Equal(t, 1, stored)
 }
 
+// TestAuthorizationChallengeValidationAndReplacement checks ownership, the
+// challenge wire format, and the ordering of published values.
 func TestAuthorizationChallengeValidationAndReplacement(t *testing.T) {
 	s, err := Open(":memory:")
 	require.NoError(t, err)
@@ -290,6 +292,16 @@ func TestAuthorizationChallengeValidationAndReplacement(t *testing.T) {
 	}
 	assert.ErrorIs(t, updateChallenge(s, c.Username, c.Password, c.Hostname, "bad"), ErrInvalidChallenge)
 	assert.ErrorIs(t, updateChallenge(s, c.Username, "bad", c.Hostname, "bad"), ErrForbidden)
+	for _, value := range []string{
+		challengeA[:42] + "=",
+		challengeA[:42] + "+",
+		challengeA[:42] + "/",
+		challengeA[:21] + "\n" + challengeA[22:],
+		challengeA[:21] + "\r" + challengeA[22:],
+		challengeA + "A",
+	} {
+		assert.ErrorIs(t, updateChallenge(s, c.Username, c.Password, c.Hostname, value), ErrInvalidChallenge, "%q", value)
+	}
 
 	registrationID, err := s.UpdateChallenge(context.Background(), c.Username, c.Password, c.Hostname, challengeA)
 	require.NoError(t, err)
@@ -300,6 +312,10 @@ func TestAuthorizationChallengeValidationAndReplacement(t *testing.T) {
 	assert.Equal(t, [2]string{challengeA, challengeB}, mustLookup(t, s, c.Hostname).Challenges)
 	require.NoError(t, updateChallenge(s, c.Username, c.Password, c.Hostname, challengeC))
 	assert.Equal(t, [2]string{challengeC, challengeA}, mustLookup(t, s, c.Hostname).Challenges)
+	// Keep accepting every base64url character at the end of the value.
+	value := challengeA[:38] + "az9-_"
+	require.NoError(t, updateChallenge(s, c.Username, c.Password, c.Hostname, value))
+	assert.Equal(t, [2]string{value, challengeC}, mustLookup(t, s, c.Hostname).Challenges)
 }
 
 func TestConcurrentUpdatesKeepLatestCommittedDistinctValues(t *testing.T) {
@@ -337,6 +353,138 @@ func TestConcurrentUpdatesKeepLatestCommittedDistinctValues(t *testing.T) {
 	require.NoError(t, s.db.QueryRow(`SELECT challenge_count,challenge_updated_at FROM registrations WHERE id=?`, c.ID).Scan(&challengeCount, &challengeUpdatedAt))
 	assert.Equal(t, int64(12), challengeCount)
 	assert.True(t, challengeUpdatedAt.Valid)
+}
+
+// TestDisablePersistsAndReservesHostname verifies the withdrawal survives a
+// restart and that the hostname remains reserved in both allocation paths.
+func TestDisablePersistsAndReservesHostname(t *testing.T) {
+	clock := time.Unix(123, 0)
+	path := filepath.Join(t.TempDir(), "core.db")
+	s, err := Open(path, WithClock(func() time.Time { return clock }))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := t.Context()
+	addr := netip.MustParseAddr("10.0.0.8")
+	c, err := s.Register(ctx, addr)
+	require.NoError(t, err)
+	_, err = s.UpdateChallenge(ctx, c.Username, c.Password, c.Hostname, challengeA)
+	require.NoError(t, err)
+	_, err = s.UpdateChallenge(ctx, c.Username, c.Password, c.Hostname, challengeB)
+	require.NoError(t, err)
+	require.NoError(t, s.Disable(ctx, c.Username, c.Password, c.Hostname))
+	_, active := s.Lookup(c.Hostname)
+	assert.False(t, active)
+	assert.Empty(t, s.challenges.Lookup(c.Hostname))
+	assert.ErrorIs(t, updateChallenge(s, c.Username, c.Password, c.Hostname, challengeC), ErrForbidden)
+	require.NoError(t, s.Close())
+
+	reopened, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	_, active = reopened.Lookup(c.Hostname)
+	assert.False(t, active)
+	require.NoError(t, reopened.Disable(ctx, c.Username, c.Password, c.Hostname))
+	assert.ErrorIs(t, reopened.Disable(ctx, c.Username, "wrong", c.Hostname), ErrForbidden)
+	var status string
+	var disabledAt int64
+	require.NoError(t, reopened.db.QueryRow(`SELECT status,disabled_at FROM registrations WHERE id=?`, c.ID).Scan(&status, &disabledAt))
+	assert.Equal(t, "disabled", status)
+	assert.Equal(t, clock.Unix(), disabledAt)
+
+	assert.ErrorContains(t, reopened.ReserveStaticCNAMELabels([]string{c.Hostname}), "conflicts with an existing registration")
+	// Force the generator to retry the disabled hostname before offering another.
+	reopened.hostnameGenerator = func(_ io.Reader, withSuffix bool) (string, error) {
+		if withSuffix {
+			return c.Hostname + "-ab", nil
+		}
+		return c.Hostname, nil
+	}
+	other, err := reopened.Register(ctx, addr)
+	require.NoError(t, err)
+	assert.Equal(t, c.Hostname+"-ab", other.Hostname)
+}
+
+// TestDisableRequiresMatchingCredentials verifies that failed authentication
+// leaves both the target registration and the caller's registration active.
+func TestDisableRequiresMatchingCredentials(t *testing.T) {
+	s, err := Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	ctx := t.Context()
+	c, err := s.Register(ctx, netip.MustParseAddr("10.0.0.1"))
+	require.NoError(t, err)
+	other, err := s.Register(ctx, netip.MustParseAddr("10.0.0.2"))
+	require.NoError(t, err)
+
+	assert.ErrorIs(t, s.Disable(ctx, "unknown", c.Password, c.Hostname), ErrForbidden)
+	assert.ErrorIs(t, s.Disable(ctx, c.Username, "wrong", c.Hostname), ErrForbidden)
+	assert.ErrorIs(t, s.Disable(ctx, c.Username, c.Password, other.Hostname), ErrForbidden)
+	assert.ErrorIs(t, s.Disable(ctx, other.Username, c.Password, c.Hostname), ErrForbidden)
+	assert.Equal(t, c.ID, mustLookup(t, s, c.Hostname).ID)
+	assert.Equal(t, other.ID, mustLookup(t, s, other.Hostname).ID)
+}
+
+// TestDisablePersistenceFailureKeepsActiveState ensures a rejected database
+// write leaves the registration and its challenges available.
+func TestDisablePersistenceFailureKeepsActiveState(t *testing.T) {
+	s, err := Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	ctx := t.Context()
+	c, err := s.Register(ctx, netip.MustParseAddr("10.0.0.1"))
+	require.NoError(t, err)
+	require.NoError(t, updateChallenge(s, c.Username, c.Password, c.Hostname, challengeA))
+	_, err = s.db.Exec(`CREATE TRIGGER reject_disable BEFORE UPDATE OF status ON registrations
+		BEGIN SELECT RAISE(ABORT, 'disabled write rejected'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, s.Disable(ctx, c.Username, c.Password, c.Hostname), "disabled write rejected")
+	assert.Equal(t, [2]string{challengeA}, mustLookup(t, s, c.Hostname).Challenges)
+	var status string
+	var disabledAt sql.NullInt64
+	require.NoError(t, s.db.QueryRow(`SELECT status,disabled_at FROM registrations WHERE id=?`, c.ID).Scan(&status, &disabledAt))
+	assert.Equal(t, "active", status)
+	assert.False(t, disabledAt.Valid)
+	require.NoError(t, updateChallenge(s, c.Username, c.Password, c.Hostname, challengeB))
+}
+
+// TestDisableSerializesConcurrentChallengeUpdates verifies a challenge can only
+// be persisted before disabling and cannot remain published afterward.
+func TestDisableSerializesConcurrentChallengeUpdates(t *testing.T) {
+	s, err := Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	ctx := t.Context()
+	c, err := s.Register(ctx, netip.MustParseAddr("10.0.0.1"))
+	require.NoError(t, err)
+	_, err = s.db.Exec(`CREATE TRIGGER reject_late_challenge BEFORE UPDATE OF challenge_count ON registrations
+		WHEN OLD.status = 'disabled' BEGIN SELECT RAISE(ABORT, 'challenge persisted after disable'); END`)
+	require.NoError(t, err)
+
+	start := make(chan struct{})
+	// updateCount gives multiple writers a chance to contend with the disable.
+	const updateCount = 12
+	updates := make(chan error, updateCount)
+	for range updateCount {
+		go func() {
+			<-start
+			updates <- updateChallenge(s, c.Username, c.Password, c.Hostname, challengeA)
+		}()
+	}
+	close(start)
+	require.NoError(t, s.Disable(ctx, c.Username, c.Password, c.Hostname))
+	var accepted int
+	for range updateCount {
+		if err := <-updates; err == nil {
+			accepted++
+		} else {
+			assert.ErrorIs(t, err, ErrForbidden)
+		}
+	}
+	var persisted int
+	require.NoError(t, s.db.QueryRow(`SELECT challenge_count FROM registrations WHERE id=?`, c.ID).Scan(&persisted))
+	assert.Equal(t, accepted, persisted)
+	assert.Empty(t, s.challenges.Lookup(c.Hostname))
+	assert.ErrorIs(t, updateChallenge(s, c.Username, c.Password, c.Hostname, challengeB), ErrForbidden)
 }
 
 func TestDisabledRegistrationExcludedAfterReopen(t *testing.T) {

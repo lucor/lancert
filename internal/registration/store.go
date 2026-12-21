@@ -17,12 +17,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"go.lucor.dev/lancert/internal/migrations"
 	"go.lucor.dev/lancert/internal/privateip"
 	"golang.org/x/crypto/blake2b"
 	_ "modernc.org/sqlite"
-	"uuid"
 )
 
 const (
@@ -254,7 +254,7 @@ func (s *Store) Register(ctx context.Context, addr netip.Addr) (Credentials, err
 	}
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
-	for attempt := 0; attempt < maxHostnameAttempts; attempt++ {
+	for attempt := range maxHostnameAttempts {
 		credentials, digest, err := s.generateCredentials(attempt >= plainHostnameAttempts)
 		if err != nil {
 			return Credentials{}, err
@@ -306,19 +306,11 @@ func (s *Store) UpdateChallenge(ctx context.Context, username, key, subdomain, v
 	operationCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 
-	var id, hostname, status string
-	var stored []byte
-	err := s.db.QueryRowContext(operationCtx, `SELECT id,hostname,api_key_digest,status FROM registrations WHERE api_username=?`, username).Scan(&id, &hostname, &stored, &status)
-	presented := digestKey(key)
-	if errors.Is(err, sql.ErrNoRows) {
-		_ = subtle.ConstantTimeCompare(dummyDigest[:], presented[:])
-		return "", ErrForbidden
-	}
+	id, status, err := s.authenticate(operationCtx, username, key, subdomain)
 	if err != nil {
-		return "", fmt.Errorf("registration: authenticate: %w", err)
+		return "", err
 	}
-	validKey := subtle.ConstantTimeCompare(stored, presented[:]) == 1
-	if !validKey || status != "active" || subdomain != hostname {
+	if status != "active" {
 		return "", ErrForbidden
 	}
 	if !validChallenge(value) {
@@ -337,21 +329,70 @@ func (s *Store) UpdateChallenge(ctx context.Context, username, key, subdomain, v
 	if affected != 1 {
 		return "", errors.New("registration: challenge registration disappeared")
 	}
-	s.challenges.Set(hostname, value)
+	s.challenges.Set(subdomain, value)
 	return id, nil
 }
 
+// Disable permanently withdraws a registration after authenticating its owner.
+// Repeated calls preserve the original disable timestamp.
+func (s *Store) Disable(ctx context.Context, username, key, subdomain string) error {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	operationCtx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+
+	id, status, err := s.authenticate(operationCtx, username, key, subdomain)
+	if err != nil || status == "disabled" {
+		return err
+	}
+	result, err := s.db.ExecContext(operationCtx, `UPDATE registrations SET status='disabled',disabled_at=? WHERE id=? AND status='active'`, s.now().Unix(), id)
+	if err != nil {
+		return fmt.Errorf("registration: persist disable: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("registration: inspect disable: %w", err)
+	}
+	if affected != 1 {
+		return errors.New("registration: active registration missing during disable")
+	}
+
+	s.viewMu.Lock()
+	delete(s.active, subdomain)
+	s.challenges.Remove(subdomain)
+	s.viewMu.Unlock()
+	return nil
+}
+
+// authenticate verifies ownership and returns the registration ID and status.
+// Callers hold mutationMu so the status stays valid through their mutation.
+func (s *Store) authenticate(ctx context.Context, username, key, subdomain string) (string, string, error) {
+	var id, hostname, status string
+	var stored []byte
+	err := s.db.QueryRowContext(ctx, `SELECT id,hostname,api_key_digest,status FROM registrations WHERE api_username=?`, username).Scan(&id, &hostname, &stored, &status)
+	presented := digestKey(key)
+	if errors.Is(err, sql.ErrNoRows) {
+		_ = subtle.ConstantTimeCompare(dummyDigest[:], presented[:])
+		return "", "", ErrForbidden
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("registration: authenticate: %w", err)
+	}
+	if subtle.ConstantTimeCompare(stored, presented[:]) != 1 || subdomain != hostname {
+		return "", "", ErrForbidden
+	}
+	return id, status, nil
+}
+
+// validChallenge checks the wire format of a 32-byte DNS-01 value.
 func validChallenge(value string) bool {
-	if len(value) != 43 {
+	var decoded [32]byte
+	if len(value) != base64.RawURLEncoding.EncodedLen(len(decoded)) {
 		return false
 	}
-	for i := range len(value) {
-		c := value[i]
-		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
+	// The decoder skips CR and LF. A full-size result rules out skipped bytes.
+	n, err := base64.RawURLEncoding.Decode(decoded[:], []byte(value))
+	return err == nil && n == len(decoded)
 }
 
 func validInternalID(id string) bool {

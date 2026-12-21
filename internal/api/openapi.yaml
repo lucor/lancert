@@ -94,6 +94,69 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "500":
           $ref: "#/components/responses/DatabaseError"
+  /disable:
+    post:
+      summary: Permanently disable a registration
+      description: |
+        Use the username, password, and subdomain from the registration response.
+        Disabling is permanent. Repeating the request with valid credentials and the same subdomain is safe.
+        Lancert withdraws the registration's DNS records and rejects future DNS-01 updates.
+        Previously cached DNS records may remain available until their TTL expires.
+        Disabling a registration does not revoke certificates issued by certificate authorities.
+        The per-client rate limit matches POST /update (one request per second with a burst of six) and uses a separate bucket.
+      parameters:
+        - name: X-Api-User
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Api-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            writeOnly: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subdomain]
+              properties:
+                subdomain:
+                  $ref: "#/components/schemas/Registration/properties/subdomain"
+      responses:
+        "200":
+          description: The registration is disabled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: disabled
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Invalid credentials or wrong subdomain.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                    const: forbidden
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/DatabaseError"
   /health:
     get:
       summary: Essential-state readiness

@@ -56,6 +56,13 @@ func (s *challengeStore) Set(hostname, value string) {
 	s.records[hostname] = updated
 }
 
+// Remove clears all ephemeral challenge records for hostname.
+func (s *challengeStore) Remove(hostname string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.records, hostname)
+}
+
 func (s *challengeStore) Lookup(hostname string) [maxChallenges]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

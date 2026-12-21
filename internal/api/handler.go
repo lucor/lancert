@@ -35,7 +35,7 @@ type BuildInfo struct {
 	CommitHash string
 }
 
-// Handler serves the Lancert registration and acme-dns update API.
+// Handler serves the Lancert registration lifecycle and acme-dns update API.
 type Handler struct {
 	store        *registration.Store
 	zone         string
@@ -74,6 +74,7 @@ func NewWithBuildInfo(store *registration.Store, zone string, snapshot func() me
 	h.ready.Store(store != nil)
 	h.mux.HandleFunc("POST /register/{ip}", h.handleRegister)
 	h.mux.HandleFunc("POST /update", h.handleUpdate)
+	h.mux.HandleFunc("POST /disable", h.handleDisable)
 	h.mux.HandleFunc("GET /health", h.handleHealth)
 	h.mux.HandleFunc("GET /.well-known/security.txt", handleSecurityTxt)
 	h.mux.HandleFunc("GET /status", h.handleStatusRoute)
@@ -165,10 +166,11 @@ type updateRequest struct {
 	TXT       string `json:"txt"`
 }
 
+// handleUpdate authenticates a challenge update and returns the acme-dns response.
 func (h *Handler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	username := r.Header.Get("X-Api-User")
 	key := r.Header.Get("X-Api-Key")
-	if len(username) == 0 || len(username) > 128 || len(key) == 0 || len(key) > 128 {
+	if !validCredentialHeaders(username, key) {
 		writeError(w, http.StatusUnauthorized, "forbidden")
 		return
 	}
@@ -195,6 +197,45 @@ func (h *Handler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		slog.Error("challenge update failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "db_error")
 	}
+}
+
+// disableRequest identifies the registration to disable.
+type disableRequest struct {
+	Subdomain string `json:"subdomain"`
+}
+
+// handleDisable permanently disables a registration owned by the caller.
+func (h *Handler) handleDisable(w http.ResponseWriter, r *http.Request) {
+	username := r.Header.Get("X-Api-User")
+	key := r.Header.Get("X-Api-Key")
+	if !validCredentialHeaders(username, key) {
+		writeError(w, http.StatusUnauthorized, "forbidden")
+		return
+	}
+	var request disableRequest
+	if err := decodeJSON(w, r, &request); err != nil || request.Subdomain == "" {
+		writeError(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	err := h.store.Disable(r.Context(), username, key, request.Subdomain)
+	switch {
+	case err == nil:
+		h.stateHealthy.Store(true)
+		writeJSON(w, http.StatusOK, map[string]string{"status": "disabled"})
+	case errors.Is(err, registration.ErrForbidden):
+		writeError(w, http.StatusUnauthorized, "forbidden")
+	default:
+		if r.Context().Err() == nil {
+			h.stateHealthy.Store(false)
+		}
+		slog.Error("registration disable failed", "component", "api", "error", err)
+		writeError(w, http.StatusInternalServerError, "db_error")
+	}
+}
+
+// validCredentialHeaders checks the length of both API credential values.
+func validCredentialHeaders(username, key string) bool {
+	return len(username) > 0 && len(username) <= 128 && len(key) > 0 && len(key) <= 128
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {

@@ -31,6 +31,15 @@
 
   </style>{{template "site-style" .}}</head><body>
   {{template "site-nav" .}}
-  <main><script id="api-reference" data-url="/openapi.yaml" data-configuration='{"hideClientButton":true,"agent":{"disabled":true},"mcp":{"disabled":true},"hideDarkModeToggle":true,"hideSearch":true,"defaultOpenFirstTag":true}'></script><script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.49.3"></script><noscript><p style="padding:48px 24px">JavaScript is required to view the interactive Lancert v2 API reference. Download the <a href="/openapi.yaml">OpenAPI spec</a>.</p></noscript></main>
+  <main>
+    <script id="api-reference" data-url="/openapi.yaml" data-configuration='{"hideClientButton":true,"agent":{"disabled":true},"mcp":{"disabled":true},"hideDarkModeToggle":true,"hideSearch":true,"defaultOpenFirstTag":true}'></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.49.3"></script>
+    <noscript>
+      <div style="padding:48px 24px">
+        <p>JavaScript is required to view the interactive Lancert v2 API reference. Download the <a href="/openapi.yaml">OpenAPI spec</a>.</p>
+        <p>Use <code>POST /disable</code> with your registration's username, password, and subdomain to disable it permanently. Repeating the request with valid credentials and the same subdomain is safe. Previously cached DNS records may remain available until their TTL expires. Disabling a registration does not revoke certificates issued by certificate authorities.</p>
+      </div>
+    </noscript>
+  </main>
   {{template "site-footer" .}}
   </body></html>

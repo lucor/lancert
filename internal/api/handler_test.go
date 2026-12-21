@@ -255,6 +255,7 @@ func TestSecurityTxt(t *testing.T) {
 		"Policy: https://lucor.dev/projects/#security\n", response.Body.String())
 }
 
+// TestPublicPages verifies that the public documentation and website routes render.
 func TestPublicPages(t *testing.T) {
 	api := newTestAPI(t)
 	tests := []struct {
@@ -269,9 +270,9 @@ func TestPublicPages(t *testing.T) {
 		{"/terms", []string{"<h1>Terms of Service</h1>", `main { max-width:1040px`, "without a service-level agreement", "Acceptable use", "Credentials and public DNS", "does not revoke certificates", "mailto:abuse@lancert.dev", "Nothing in these terms excludes", `aria-current="page">Terms`}, nil},
 		{"/docs/cli", []string{"CLI Quickstart", "Install the CLI", "brew install lucor/tap/lancert", "go install go.lucor.dev/lancert-cli/cmd/lancert@latest", `aria-label="Target address"`, `aria-controls="target-discovery"`, `aria-selected="true">Discover`, "Detected private IP addresses:", "172.17.15.11 (utun4)", "192.168.0.9  (en0)", "Choose the address where your application is reachable, then run:", "lancert &lt;address&gt;", "lancert 192.168.1.50", "lancert fd12:3456:789a:1::25", "Let’s Encrypt", "rate limits", "lancert renew", "Prefer another ACME client"}, nil},
 		{"/docs/acme-clients", []string{"Use your own ACME client", "Register the target IP", "one-time-secret", "Certbot", "Lego", "acme.sh", "Caddy", "Nginx", "Traefik", "Renew the certificate"}, nil},
-		{"/docs/api", []string{"api-reference", `data-url="/openapi.yaml"`, "Lancert v2"}, nil},
+		{"/docs/api", []string{"api-reference", `data-url="/openapi.yaml"`, "Lancert v2", "POST /disable", "until their TTL expires", "does not revoke certificates"}, nil},
 		{"/status", []string{"lancert status", "Overview", "Adoption", "Registered hostnames", "DNS-01 active", "New hostnames", "With a Let's Encrypt certificate", "Network insights", "IPv4", "IPv6 ULA", "IPv4 /24", "IPv6 /64", "ACME client activity", "Certificate activity", "lancert-cli", "42"}, map[string]string{"Accept": "text/html"}},
-		{"/openapi.yaml", []string{"openapi: 3.1.0", "/register/{ip}", "/update"}, nil},
+		{"/openapi.yaml", []string{"openapi: 3.1.0", "/register/{ip}", "/update", "/disable:", "const: disabled"}, nil},
 	}
 	for _, test := range tests {
 		t.Run(test.path, func(t *testing.T) {
