@@ -209,12 +209,13 @@ type CertificateRegistration struct {
 	Hostname string
 }
 
-// CertificateRegistrations returns active registrations for matching CT names.
+// CertificateRegistrations returns all registered hostnames for matching CT
+// names, including permanently disabled registrations.
 // It excludes target addresses and API credentials by construction.
 func (s *Store) CertificateRegistrations(ctx context.Context) ([]CertificateRegistration, error) {
 	operationCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(operationCtx, `SELECT hostname FROM registrations WHERE status='active' ORDER BY hostname`)
+	rows, err := s.db.QueryContext(operationCtx, `SELECT hostname FROM registrations ORDER BY hostname`)
 	if err != nil {
 		return nil, fmt.Errorf("registration: query certificate hostnames: %w", err)
 	}

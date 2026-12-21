@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -423,6 +424,36 @@ func TestDisablePersistsAndReservesHostname(t *testing.T) {
 	other, err := reopened.Register(ctx, addr)
 	require.NoError(t, err)
 	assert.Equal(t, c.Hostname+"-ab", other.Hostname)
+}
+
+// TestCertificateRegistrationsIncludesDisabled verifies hostname ordering before
+// and after a registration is disabled.
+func TestCertificateRegistrationsIncludesDisabled(t *testing.T) {
+	s, err := Open(":memory:")
+	require.NoError(t, err)
+	defer s.Close()
+
+	ctx := t.Context()
+	addr := netip.MustParseAddr("10.0.0.8")
+	first, err := s.Register(ctx, addr)
+	require.NoError(t, err)
+	second, err := s.Register(ctx, addr)
+	require.NoError(t, err)
+
+	hostnames := []string{first.Hostname, second.Hostname}
+	slices.Sort(hostnames)
+	want := []CertificateRegistration{
+		{Hostname: hostnames[0]},
+		{Hostname: hostnames[1]},
+	}
+	registrations, err := s.CertificateRegistrations(ctx)
+	require.NoError(t, err)
+	require.Equal(t, want, registrations)
+
+	require.NoError(t, s.Disable(ctx, first.Username, first.Password, first.Hostname))
+	registrations, err = s.CertificateRegistrations(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, want, registrations)
 }
 
 // TestDisableRequiresMatchingCredentials verifies that failed authentication
