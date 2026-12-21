@@ -77,9 +77,10 @@ type Store struct {
 	hostnameGenerator func(io.Reader, bool) (string, error)
 	challenges        *challengeStore
 
-	mutationMu sync.Mutex
-	viewMu     sync.RWMutex
-	active     map[string]Registration
+	mutationMu        sync.Mutex
+	staticCNAMELabels map[string]struct{}
+	viewMu            sync.RWMutex
+	active            map[string]Registration
 }
 
 // Open opens, migrates, and loads essential registration state. Any failure is fatal.
@@ -210,6 +211,42 @@ func (s *Store) Lookup(hostname string) (Registration, bool) {
 	return r, ok
 }
 
+// ReserveStaticCNAMELabels keeps future registrations from using these labels.
+// It first checks every saved registration, including disabled ones.
+func (s *Store) ReserveStaticCNAMELabels(labels []string) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	reserved := make(map[string]struct{}, len(labels))
+	for _, label := range labels {
+		reserved[label] = struct{}{}
+	}
+
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	defer cancel()
+	rows, err := s.db.QueryContext(ctx, `SELECT hostname FROM registrations`)
+	if err != nil {
+		return fmt.Errorf("registration: check static CNAME labels: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hostname string
+		if err := rows.Scan(&hostname); err != nil {
+			return fmt.Errorf("registration: scan hostname for static CNAME labels: %w", err)
+		}
+		if _, exists := reserved[strings.ToLower(hostname)]; exists {
+			return fmt.Errorf("invalid LANCERT_STATIC_CNAME: label %q conflicts with an existing registration", hostname)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("registration: check static CNAME labels: %w", err)
+	}
+	s.staticCNAMELabels = reserved
+	return nil
+}
+
 // Register creates a registration for a supported private IP address.
 func (s *Store) Register(ctx context.Context, addr netip.Addr) (Credentials, error) {
 	if !privateip.IsPrivate(addr) {
@@ -221,6 +258,9 @@ func (s *Store) Register(ctx context.Context, addr netip.Addr) (Credentials, err
 		credentials, digest, err := s.generateCredentials(attempt >= plainHostnameAttempts)
 		if err != nil {
 			return Credentials{}, err
+		}
+		if _, reserved := s.staticCNAMELabels[credentials.Hostname]; reserved {
+			continue
 		}
 		operationCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 		result, err := s.db.ExecContext(operationCtx, `INSERT INTO registrations(id,hostname,target_ip,api_username,api_key_digest,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(hostname) DO NOTHING`, credentials.ID, credentials.Hostname, addr.String(), credentials.Username, digest[:], s.now().Unix())

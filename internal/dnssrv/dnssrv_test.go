@@ -125,7 +125,8 @@ func (r *testRecorder) RecordResponse(bool, time.Duration) {
 	r.responses++
 }
 
-func startTestServer(t *testing.T, recorder Recorder) (*Server, string, *testState) {
+// startTestServer serves the test records and any extra TXT names over UDP.
+func startTestServer(t *testing.T, recorder Recorder, extraTXT ...string) (*Server, string, *testState) {
 	t.Helper()
 	state := &testState{records: map[string]registration.Registration{
 		testHostname: {
@@ -142,16 +143,34 @@ func startTestServer(t *testing.T, recorder Recorder) (*Server, string, *testSta
 		SOAMname:  "ns1.lancert.dev.",
 		SOARname:  "admin.lancert.dev.",
 		StaticTXT: map[string]StaticTXTRecord{
-			testZone: {TTL: 600, Values: []string{"verification"}},
+			testZone:                       {TTL: 600, Values: []string{"verification"}},
+			"verify.txt-only.lancert.dev.": {Values: []string{"verification"}},
+			"verify.shared.lancert.dev.":   {Values: []string{"verification"}},
+			"verify.send.lancert.dev.":     {Values: []string{"verification"}},
 		},
 		StaticMX: map[string]StaticMXRecord{
 			testZone: {TTL: 600, Records: []MXRecord{
 				{Preference: 10, Exchange: "mx1.example.net."},
 				{Preference: 20, Exchange: "mx2.example.net."},
 			}},
-			"mail.lancert.dev.": {TTL: 300, Records: []MXRecord{{Preference: 10, Exchange: "mx1.example.net."}}},
+			"mail.lancert.dev.":                {TTL: 300, Records: []MXRecord{{Preference: 10, Exchange: "mx1.example.net."}}},
+			"route.mx-only.lancert.dev.":       {Records: []MXRecord{{Exchange: "mx1.example.net."}}},
+			"route.shared.lancert.dev.":        {Records: []MXRecord{{Exchange: "mx1.example.net."}}},
+			"route.verify.shared.lancert.dev.": {Records: []MXRecord{{Exchange: "mx1.example.net."}}},
+		},
+		StaticCNAME: map[string]StaticCNAMERecord{
+			"send.lancert.dev.": {
+				TTL:    450,
+				Target: "link.example.net.",
+			},
+			"route.mail.lancert.dev.":            {Target: "other.example.net."},
+			"route.deep.cname-only.lancert.dev.": {Target: "other.example.net."},
+			"alias.shared.lancert.dev.":          {Target: "other.example.net."},
 		},
 		Recorder: recorder,
+	}
+	for _, name := range extraTXT {
+		cfg.StaticTXT[name] = StaticTXTRecord{Values: []string{"verification"}}
 	}
 	srv := New(cfg, state)
 	srv.udp = &dns.Server{Addr: "127.0.0.1:0", Net: "udp", Handler: srv.mux, MsgAcceptFunc: srv.acceptQuery}
@@ -215,8 +234,10 @@ func TestMaximumLengthDNSName(t *testing.T) {
 	assert.Equal(t, name, response.Question[0].Header().Name)
 }
 
+// TestRegisteredAOwners checks that a registration and its wildcard still
+// return addresses when static records exist at names below them.
 func TestRegisteredAOwners(t *testing.T) {
-	_, addr, _ := startTestServer(t, nil)
+	_, addr, _ := startTestServer(t, nil, "verify.app."+testHostname+"."+testZone)
 	for _, name := range []string{
 		testHostname + ".lancert.dev.",
 		"app." + testHostname + ".lancert.dev.",
@@ -289,8 +310,10 @@ func TestRegistrationOwnerBoundaries(t *testing.T) {
 	}
 }
 
+// TestChallengeTXTTwoSlotsAndNODATA checks a challenge name with a static
+// record at a name below it.
 func TestChallengeTXTTwoSlotsAndNODATA(t *testing.T) {
-	_, addr, state := startTestServer(t, nil)
+	_, addr, state := startTestServer(t, nil, "verify._acme-challenge."+testHostname+"."+testZone)
 	name := "_AcMe-ChAlLeNgE." + strings.ToUpper(testHostname) + ".LaNcErT.DeV."
 	response := query(t, addr, name, dns.TypeTXT)
 	require.Len(t, response.Answer, 2)
@@ -336,6 +359,8 @@ func TestDisabledOrRemovedRegistrationIsUnavailable(t *testing.T) {
 	}
 }
 
+// TestInfrastructureStaticAndNoCAA checks the zone and nameserver records,
+// static TXT, and the reply to a CAA query.
 func TestInfrastructureStaticAndNoCAA(t *testing.T) {
 	_, addr, _ := startTestServer(t, nil)
 
@@ -345,6 +370,10 @@ func TestInfrastructureStaticAndNoCAA(t *testing.T) {
 
 	ns := query(t, addr, testZone, dns.TypeNS)
 	require.Len(t, ns.Answer, 2)
+	glue := query(t, addr, "ns1.lancert.dev.", dns.TypeA)
+	require.Len(t, glue.Answer, 1)
+	assert.Equal(t, "5.9.100.1", glue.Answer[0].(*dns.A).Addr.String())
+
 	soa := query(t, addr, testZone, dns.TypeSOA)
 	require.Len(t, soa.Answer, 1)
 	static := query(t, addr, testZone, dns.TypeTXT)
@@ -402,12 +431,91 @@ func TestStaticMXUnset(t *testing.T) {
 	require.Len(t, response.Ns, 1)
 }
 
+// TestStaticCNAME checks that only the configured names return aliases.
+func TestStaticCNAME(t *testing.T) {
+	_, addr, _ := startTestServer(t, nil)
+	const owner = "SeNd.LaNcErT.DeV."
+	for _, qtype := range []uint16{dns.TypeCNAME, dns.TypeA, dns.TypeAAAA, dns.TypeTXT, dns.TypeMX, dns.TypeANY} {
+		response := query(t, addr, owner, qtype)
+		require.Equal(t, uint16(dns.RcodeSuccess), response.Rcode, "query type %d", qtype)
+		assert.True(t, response.Authoritative)
+		assert.False(t, response.RecursionAvailable)
+		assert.Empty(t, response.Ns)
+		assert.Empty(t, response.Extra)
+		require.Len(t, response.Answer, 1)
+		record, ok := response.Answer[0].(*dns.CNAME)
+		require.True(t, ok, "answer to query type %d is %T", qtype, response.Answer[0])
+		assert.Equal(t, "link.example.net.", record.Target)
+		assert.Equal(t, owner, record.Hdr.Name)
+		assert.Equal(t, uint32(450), record.Hdr.TTL)
+		assert.Equal(t, uint16(dns.ClassINET), record.Hdr.Class)
+	}
+
+	response := query(t, addr, "route.mail.lancert.dev.", dns.TypeA)
+	require.Len(t, response.Answer, 1)
+	assert.Equal(t, "other.example.net.", response.Answer[0].(*dns.CNAME).Target)
+	assert.Zero(t, response.Answer[0].Header().TTL)
+
+	response = query(t, addr, "child.send.lancert.dev.", dns.TypeCNAME)
+	assert.True(t, response.Authoritative)
+	assert.Equal(t, uint16(dns.RcodeNameError), response.Rcode)
+	assert.Empty(t, response.Answer)
+	require.Len(t, response.Ns, 1)
+}
+
+// TestStaticEmptyNonTerminals checks that a name with records only below it
+// returns an authoritative reply with no answers.
+func TestStaticEmptyNonTerminals(t *testing.T) {
+	_, addr, _ := startTestServer(t, nil)
+	for _, name := range []string{
+		"TXT-Only.Lancert.Dev.",
+		"mx-only.lancert.dev.",
+		"deep.cname-only.lancert.dev.",
+		"cname-only.lancert.dev.",
+		"shared.lancert.dev.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, qtype := range []uint16{dns.TypeA, dns.TypeTXT, dns.TypeMX, dns.TypeCNAME} {
+				response := query(t, addr, name, qtype)
+				assert.True(t, response.Authoritative)
+				assert.Equal(t, uint16(dns.RcodeSuccess), response.Rcode, "query type %d", qtype)
+				assert.Empty(t, response.Answer)
+				require.Len(t, response.Ns, 1)
+				soa, ok := response.Ns[0].(*dns.SOA)
+				require.True(t, ok)
+				assert.Equal(t, testZone, soa.Hdr.Name)
+				assert.Equal(t, uint32(soaMinTTL), soa.Hdr.TTL)
+			}
+		})
+	}
+
+	for _, name := range []string{"unknown.lancert.dev.", "missing.shared.lancert.dev."} {
+		response := query(t, addr, name, dns.TypeA)
+		assert.True(t, response.Authoritative)
+		assert.Equal(t, uint16(dns.RcodeNameError), response.Rcode)
+		assert.Empty(t, response.Answer)
+		require.Len(t, response.Ns, 1)
+	}
+
+	explicit := query(t, addr, "verify.shared.lancert.dev.", dns.TypeTXT)
+	require.Len(t, explicit.Answer, 1)
+	record, ok := explicit.Answer[0].(*dns.TXT)
+	require.True(t, ok)
+	assert.Equal(t, []string{"verification"}, record.Txt)
+}
+
+// TestRecorderTracksDNSAndRegistrationActivity checks that DNS queries count
+// toward a registration only when the query matches one of its names.
 func TestRecorderTracksDNSAndRegistrationActivity(t *testing.T) {
 	recorder := &testRecorder{}
-	_, addr, _ := startTestServer(t, recorder)
+	_, addr, _ := startTestServer(t, recorder, "verify.level.app."+testHostname+"."+testZone)
 	query(t, addr, testHostname+".lancert.dev.", dns.TypeA)
 	query(t, addr, "unknownunknownunknown2.lancert.dev.", dns.TypeA)
 	query(t, addr, "_acme-challenge."+testHostname+".lancert.dev.", dns.TypeTXT)
+	query(t, addr, "send.lancert.dev.", dns.TypeA)
+	empty := query(t, addr, "level.app."+testHostname+"."+testZone, dns.TypeA)
+	assert.Equal(t, uint16(dns.RcodeSuccess), empty.Rcode)
+	assert.Empty(t, empty.Answer)
 
 	// Responses can arrive before recording finishes, and queries can be recorded in any order.
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
@@ -417,8 +525,10 @@ func TestRecorderTracksDNSAndRegistrationActivity(t *testing.T) {
 			"01900000-0000-7000-8000-000000000000",
 			"",
 			"01900000-0000-7000-8000-000000000000",
+			"",
+			"",
 		}, recorder.registrations)
-		assert.Equal(collect, 3, recorder.responses)
+		assert.Equal(collect, 5, recorder.responses)
 	}, 5*time.Second, time.Millisecond)
 }
 

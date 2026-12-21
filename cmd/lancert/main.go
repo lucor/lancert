@@ -43,6 +43,7 @@ func main() {
 	}
 }
 
+// run loads the settings, starts the DNS and HTTP servers, and waits for shutdown.
 func run() error {
 	_ = godotenv.Load()
 	var dnsAddr, httpAddr, dataDir, serverIP string
@@ -76,6 +77,24 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	staticCNAME, err := dnsconfig.ParseStaticCNAME(os.Getenv("LANCERT_STATIC_CNAME"), zone)
+	if err != nil {
+		return err
+	}
+	dnsConfig := dnssrv.Config{
+		Zone:        zone,
+		NSRecords:   []string{"ns1." + zone, "ns2." + zone},
+		ServerIP:    publicIP,
+		SOAMname:    "ns1." + zone,
+		SOARname:    "admin." + zone,
+		StaticTXT:   staticTXT,
+		StaticMX:    staticMX,
+		StaticCNAME: staticCNAME,
+	}
+	staticCNAMELabels, err := dnsconfig.StaticCNAMERegistrationLabels(dnsConfig)
+	if err != nil {
+		return err
+	}
 
 	// Authoritative state is fail-closed and must be loaded before listeners.
 	state, err := registration.Open(filepath.Join(dataDir, coreDatabaseName))
@@ -87,6 +106,9 @@ func run() error {
 			slog.Error("state shutdown error", "error", err)
 		}
 	}()
+	if err := state.ReserveStaticCNAMELabels(staticCNAMELabels); err != nil {
+		return err
+	}
 
 	// Metrics are observational and deliberately fail open.
 	var metricStore *metrics.Store
@@ -103,16 +125,8 @@ func run() error {
 		}()
 	}
 
-	dnsServer := dnssrv.New(dnssrv.Config{
-		Zone:      zone,
-		NSRecords: []string{"ns1." + zone, "ns2." + zone},
-		ServerIP:  publicIP,
-		SOAMname:  "ns1." + zone,
-		SOARname:  "admin." + zone,
-		StaticTXT: staticTXT,
-		StaticMX:  staticMX,
-		Recorder:  recorder,
-	}, state)
+	dnsConfig.Recorder = recorder
+	dnsServer := dnssrv.New(dnsConfig, state)
 
 	var proxySubnet netip.Prefix
 	if value := os.Getenv("LANCERT_TRUSTED_PROXY"); value != "" {

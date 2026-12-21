@@ -244,6 +244,36 @@ func TestRegisterAddsSuffixAfterPlainHostnameCollisions(t *testing.T) {
 	assert.Equal(t, 1, suffixRequests)
 }
 
+// TestRegisterSkipsStaticCNAMENamespaces checks that registration skips reserved
+// names with and without a suffix.
+func TestRegisterSkipsStaticCNAMENamespaces(t *testing.T) {
+	s, err := Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	require.NoError(t, s.ReserveStaticCNAMELabels([]string{"quiet-otter", "quiet-otter-k7"}))
+
+	var suffixRequests int
+	// Try the reserved names before returning an available name.
+	s.hostnameGenerator = func(_ io.Reader, withSuffix bool) (string, error) {
+		if !withSuffix {
+			return "quiet-otter", nil
+		}
+		suffixRequests++
+		if suffixRequests == 1 {
+			return "quiet-otter-k7", nil
+		}
+		return "quiet-otter-a2", nil
+	}
+
+	got, err := s.Register(t.Context(), netip.MustParseAddr("10.0.0.1"))
+	require.NoError(t, err)
+	assert.Equal(t, "quiet-otter-a2", got.Hostname)
+	assert.Equal(t, 2, suffixRequests)
+	var stored int
+	require.NoError(t, s.db.QueryRow(`SELECT count(*) FROM registrations`).Scan(&stored))
+	assert.Equal(t, 1, stored)
+}
+
 func TestAuthorizationChallengeValidationAndReplacement(t *testing.T) {
 	s, err := Open(":memory:")
 	require.NoError(t, err)

@@ -25,14 +25,15 @@ const (
 
 // Config holds authoritative zone configuration.
 type Config struct {
-	Zone      string
-	NSRecords []string
-	ServerIP  netip.Addr
-	SOAMname  string
-	SOARname  string
-	StaticTXT map[string]StaticTXTRecord
-	StaticMX  map[string]StaticMXRecord
-	Recorder  Recorder
+	Zone        string
+	NSRecords   []string
+	ServerIP    netip.Addr
+	SOAMname    string
+	SOARname    string
+	StaticTXT   map[string]StaticTXTRecord
+	StaticMX    map[string]StaticMXRecord
+	StaticCNAME map[string]StaticCNAMERecord
+	Recorder    Recorder
 }
 
 // StaticTXTRecord is a configured TXT RRset.
@@ -45,6 +46,12 @@ type StaticTXTRecord struct {
 type StaticMXRecord struct {
 	TTL     uint32
 	Records []MXRecord
+}
+
+// StaticCNAMERecord holds the TTL and external target for one alias.
+type StaticCNAMERecord struct {
+	TTL    uint32
+	Target string
 }
 
 // MXRecord identifies a mail server; senders prefer lower preference values.
@@ -67,20 +74,55 @@ type RegistrationView interface {
 
 // Server serves authoritative UDP and TCP DNS from a registration snapshot.
 type Server struct {
-	config   Config
-	state    RegistrationView
-	mux      *dns.ServeMux
-	udp      *dns.Server
-	tcp      *dns.Server
-	recorder Recorder
+	config          Config
+	state           RegistrationView
+	mux             *dns.ServeMux
+	udp             *dns.Server
+	tcp             *dns.Server
+	recorder        Recorder
+	staticAncestors map[string]struct{}
 }
 
-// New creates a DNS server using state for dynamic A and TXT records.
+// New creates a DNS server and saves the names between each static record and
+// the zone name.
 func New(cfg Config, state RegistrationView) *Server {
-	s := &Server{config: cfg, state: state, recorder: cfg.Recorder}
+	s := &Server{
+		config:          cfg,
+		state:           state,
+		recorder:        cfg.Recorder,
+		staticAncestors: make(map[string]struct{}),
+	}
+	zone := strings.ToLower(cfg.Zone)
+	for name := range cfg.StaticTXT {
+		s.addStaticAncestors(name, zone)
+	}
+	for name := range cfg.StaticMX {
+		s.addStaticAncestors(name, zone)
+	}
+	for name := range cfg.StaticCNAME {
+		s.addStaticAncestors(name, zone)
+	}
 	s.mux = dns.NewServeMux()
 	s.mux.HandleFunc(cfg.Zone, s.handleQuery)
 	return s
+}
+
+// addStaticAncestors saves the parent names of a static record, stopping before
+// the zone name.
+func (s *Server) addStaticAncestors(name, zone string) {
+	suffix := "." + zone
+	relative, inZone := strings.CutSuffix(name, suffix)
+	if !inZone {
+		return
+	}
+	for {
+		_, parent, found := strings.Cut(relative, ".")
+		if !found {
+			return
+		}
+		s.staticAncestors[parent+suffix] = struct{}{}
+		relative = parent
+	}
 }
 
 // ListenAndServe starts UDP and TCP listeners. It calls ready after both bind.
@@ -159,6 +201,7 @@ func (s *Server) handleQuery(_ context.Context, w dns.ResponseWriter, request *d
 	}
 }
 
+// ownerKind identifies how a DNS name is served.
 type ownerKind uint8
 
 const (
@@ -166,22 +209,37 @@ const (
 	ownerApex
 	ownerNameserver
 	ownerStatic
+	ownerCNAME            // A configured alias with no registration ID.
+	ownerEmptyNonTerminal // A name that exists because a record uses a name below it.
 	ownerRegistration
 	ownerWildcard
 	ownerChallenge
 )
 
+// owner holds the data used to answer a DNS query.
 type owner struct {
 	kind         ownerKind
 	registration registration.Registration
 	static       StaticTXTRecord
+	cname        StaticCNAMERecord
 }
 
 // answer resolves one zone question and adds its authoritative answer or negative response.
 func (s *Server) answer(msg *dns.Msg, q dns.RR) owner {
 	resolved := s.resolveOwner(strings.ToLower(q.Header().Name))
-	if resolved.kind == ownerUnknown {
-		s.negative(msg, true)
+	if resolved.kind == ownerUnknown || resolved.kind == ownerEmptyNonTerminal {
+		s.negative(msg, resolved.kind == ownerUnknown)
+		return resolved
+	}
+	if resolved.kind == ownerCNAME {
+		msg.Answer = append(msg.Answer, &dns.CNAME{
+			Hdr: dns.Header{
+				Name:  q.Header().Name,
+				Class: dns.ClassINET,
+				TTL:   resolved.cname.TTL,
+			},
+			CNAME: rdata.CNAME{Target: resolved.cname.Target},
+		})
 		return resolved
 	}
 
@@ -212,8 +270,8 @@ func (s *Server) answer(msg *dns.Msg, q dns.RR) owner {
 	return resolved
 }
 
-// resolveOwner classifies a lowercase absolute name and looks up its static
-// records or registration. Unrecognized names return ownerUnknown.
+// resolveOwner looks up a full lowercase DNS name. It checks static records
+// and registrations before checking parent names.
 func (s *Server) resolveOwner(name string) owner {
 	if name == strings.ToLower(s.config.Zone) {
 		return owner{kind: ownerApex, static: s.config.StaticTXT[name]}
@@ -222,6 +280,9 @@ func (s *Server) resolveOwner(name string) owner {
 		if name == strings.ToLower(ns) {
 			return owner{kind: ownerNameserver, static: s.config.StaticTXT[name]}
 		}
+	}
+	if record, ok := s.config.StaticCNAME[name]; ok {
+		return owner{kind: ownerCNAME, cname: record}
 	}
 	if static, ok := s.config.StaticTXT[name]; ok {
 		return owner{kind: ownerStatic, static: static}
@@ -243,17 +304,16 @@ func (s *Server) resolveOwner(name string) owner {
 		hostname, kind = labels[1], ownerChallenge
 	case len(labels) == 2:
 		hostname, kind = labels[1], ownerWildcard
-	default:
-		return owner{}
 	}
-	if !validHostname(hostname) || s.state == nil {
-		return owner{}
+	if s.state != nil && validHostname(hostname) {
+		if registered, found := s.state.Lookup(hostname); found {
+			return owner{kind: kind, registration: registered}
+		}
 	}
-	registered, found := s.state.Lookup(hostname)
-	if !found {
-		return owner{}
+	if _, exists := s.staticAncestors[name]; exists {
+		return owner{kind: ownerEmptyNonTerminal}
 	}
-	return owner{kind: kind, registration: registered}
+	return owner{}
 }
 
 // answerA publishes IPv4 targets and returns NODATA for registered IPv6 targets.

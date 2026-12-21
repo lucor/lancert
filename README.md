@@ -121,10 +121,22 @@ See [`.env.example`](.env.example) for all environment variables and
 [`internal/api/openapi.yaml`](internal/api/openapi.yaml) for the HTTP contract.
 
 Optional configuration includes static TXT verification records
-(`LANCERT_STATIC_TXT`), MX mail routes (`LANCERT_STATIC_MX`), and certificate
-metrics from public Certificate Transparency logs (`SSLMATE_API_KEY`).
-The static record formats and examples are in [`.env.example`](.env.example);
-configuration changes require a restart.
+(`LANCERT_STATIC_TXT`), MX mail routes (`LANCERT_STATIC_MX`), CNAME aliases
+(`LANCERT_STATIC_CNAME`), and certificate metrics from public Certificate
+Transparency logs (`SSLMATE_API_KEY`). Configuration changes require a restart.
+See [`.env.example`](.env.example) for the static record formats and examples.
+
+Each static CNAME owner takes one DNS target outside `LANCERT_ZONE`. Lancert
+answers queries for that exact owner with the alias. Owners may be relative to
+the zone or absolute with a trailing dot. The TTL defaults to 300 seconds and
+can be set explicitly, including to zero.
+
+Startup rejects duplicate normalized owners, the zone apex, nameserver owners,
+wildcard owners, reserved ACME challenge owners, and owners shared with static
+TXT or MX records. A configured MX exchange cannot point to a configured CNAME
+owner. Every CNAME also reserves its label directly below the zone from
+registration. For example, `route.mail` reserves `mail`. Startup rejects the
+configuration if an active or disabled registration already uses that label.
 
 ## Development
 
