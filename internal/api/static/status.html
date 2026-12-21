@@ -162,7 +162,7 @@
       <section aria-labelledby="overview">
         <div class="section-heading"><h2 id="overview">Overview</h2></div>
         <div class="cards">
-          <article class="card"><div class="card-label">Registered hostnames</div><div class="value">{{.Usage.Hostnames}}</div><p class="context">Successful hostname requests</p></article>
+          <article class="card"><div class="card-label">Registered hostnames</div><div class="value">{{.Usage.Hostnames}}</div><p class="context">{{.Usage.EnabledHostnames}} enabled · {{.Usage.DisabledHostnames}} disabled</p></article>
           <article class="card"><div class="card-label">DNS-01 active</div><div class="value">{{.Usage.ACMEActiveHostnames}}</div><p class="context">{{.ActivationRate}} of registered hostnames</p></article>
           <article class="card"><div class="card-label">New hostnames</div><div class="value">{{.NewHostnames7D}}</div><p class="context">Last 7 days · {{.NewHostnames30D}} in 30 days</p></article>
           <article class="card"><div class="card-label">With a Let's Encrypt certificate</div><div class="value">{{if .CertificateBootstrapDone}}{{.LEAdoptedHostnames}}{{else}}—{{end}}</div><p class="context">{{if .CertificateBootstrapDone}}Registered hostnames{{else}}Certificate data pending{{end}}</p></article>
@@ -173,7 +173,7 @@
       <section>
         <div class="section-heading">
           <h2>Adoption</h2>
-          <p>Registration and DNS-01 activation across Lancert hostnames.</p>
+          <p>All-time registration totals and DNS-01 activation include permanently disabled hostnames.</p>
         </div>
         <div class="chart-panel">
           <div class="chart-header"><div><h3>New hostnames</h3><p>Successful registrations over the last 30 days.</p></div></div>

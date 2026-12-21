@@ -97,6 +97,13 @@ Possession of a credential can authorize certificate issuance for the assigned
 hostname and its wildcard. Keep the credential private and use the production
 API only through HTTPS. The service intentionally provides no recovery path.
 
+## Public status
+
+The [status page](https://lancert.dev/status) shows the all-time registration
+total and how many hostnames are currently enabled or permanently disabled.
+Disabled hostnames still count toward registration history, DNS-01 activation,
+and private network usage.
+
 ## Run the service
 
 ```bash

@@ -29,9 +29,12 @@ type PrivateIPUsage struct {
 	ACMEActiveHostnames uint64
 }
 
-// Usage is an all-time view of how registered hostnames are used.
+// Usage reports all-time registration activity and current lifecycle counts.
+// Disabled registrations still contribute to historical usage, including DNS-01 activity.
 type Usage struct {
 	Hostnames           uint64
+	EnabledHostnames    uint64
+	DisabledHostnames   uint64
 	PrivateIPs          uint64
 	ACMEActiveHostnames uint64
 	Since               time.Time
@@ -58,11 +61,11 @@ var privateBlocks = [...]netip.Prefix{
 
 var privateIPv6Block = netip.MustParsePrefix("fd00::/8")
 
-// UsageStats derives public aggregate usage statistics from registration state.
+// UsageStats counts current lifecycle states and aggregates usage across all registrations.
 func (s *Store) UsageStats(ctx context.Context) (Usage, error) {
 	operationCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(operationCtx, `SELECT id,target_ip,challenge_count,created_at FROM registrations ORDER BY created_at,id`)
+	rows, err := s.db.QueryContext(operationCtx, `SELECT id,target_ip,challenge_count,created_at,status FROM registrations ORDER BY created_at,id`)
 	if err != nil {
 		return Usage{}, fmt.Errorf("registration: query usage: %w", err)
 	}
@@ -82,9 +85,9 @@ func (s *Store) UsageStats(ctx context.Context) (Usage, error) {
 	seenIPs := make(map[string]struct{})
 	usage := Usage{RegistrationTargets: make(map[string]string)}
 	for rows.Next() {
-		var id, targetIP string
+		var id, targetIP, status string
 		var challengeCount, createdAt int64
-		if err := rows.Scan(&id, &targetIP, &challengeCount, &createdAt); err != nil {
+		if err := rows.Scan(&id, &targetIP, &challengeCount, &createdAt, &status); err != nil {
 			return Usage{}, fmt.Errorf("registration: scan usage: %w", err)
 		}
 		addr, err := netip.ParseAddr(targetIP)
@@ -93,6 +96,12 @@ func (s *Store) UsageStats(ctx context.Context) (Usage, error) {
 		}
 
 		usage.Hostnames++
+		switch status {
+		case "active":
+			usage.EnabledHostnames++
+		case "disabled":
+			usage.DisabledHostnames++
+		}
 		if usage.Since.IsZero() {
 			usage.Since = time.Unix(createdAt, 0).UTC()
 		}

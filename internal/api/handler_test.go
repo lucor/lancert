@@ -303,6 +303,36 @@ func TestStatusShowsStatisticsSince(t *testing.T) {
 	assert.Contains(t, response.Body.String(), "Usage statistics since")
 }
 
+// TestStatusRegistrationBreakdown verifies that the overview shows current
+// registration counts alongside the all-time total.
+func TestStatusRegistrationBreakdown(t *testing.T) {
+	api := newTestAPI(t)
+	headers := map[string]string{"Accept": "text/html"}
+
+	empty := perform(api.handler, http.MethodGet, "/status", nil, headers)
+	require.Equal(t, http.StatusOK, empty.Code)
+	assert.Contains(t, empty.Body.String(), `>Registered hostnames</div><div class="value">0</div><p class="context">0 enabled · 0 disabled</p>`)
+
+	first := register(t, api)
+	register(t, api)
+
+	enabled := perform(api.handler, http.MethodGet, "/status", nil, headers)
+	require.Equal(t, http.StatusOK, enabled.Code)
+	assert.Contains(t, enabled.Body.String(), `>Registered hostnames</div><div class="value">2</div><p class="context">2 enabled · 0 disabled</p>`)
+
+	disabled := perform(api.handler, http.MethodPost, "/disable", []byte(`{"subdomain":"`+first.Subdomain+`"}`), map[string]string{
+		"X-Api-User": first.Username,
+		"X-Api-Key":  first.Password,
+	})
+	require.Equal(t, http.StatusOK, disabled.Code, disabled.Body.String())
+
+	mixed := perform(api.handler, http.MethodGet, "/status", nil, headers)
+	require.Equal(t, http.StatusOK, mixed.Code)
+	assert.Contains(t, mixed.Body.String(), `>Registered hostnames</div><div class="value">2</div><p class="context">1 enabled · 1 disabled</p>`)
+	assert.Equal(t, 4, strings.Count(mixed.Body.String(), `<article class="card">`))
+	assert.Regexp(t, `aria-label="Cumulative registered hostnames from [12] to 2"`, mixed.Body.String())
+}
+
 func TestStatusDNSActivityShowsDailyQueries(t *testing.T) {
 	api := newTestAPI(t)
 	response := perform(api.handler, http.MethodGet, "/status", nil, map[string]string{"Accept": "text/html"})

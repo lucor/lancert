@@ -145,11 +145,19 @@ func TestSchemaMigration(t *testing.T) {
 	assert.False(t, dirty)
 }
 
+// TestUsageStats checks lifecycle counts and the historical aggregates retained
+// after disabling a registration that has used DNS-01.
 func TestUsageStats(t *testing.T) {
 	now := time.Date(2026, time.August, 21, 12, 0, 0, 0, time.UTC)
 	s, err := Open(":memory:", WithClock(func() time.Time { return now }))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
+
+	empty, err := s.UsageStats(context.Background())
+	require.NoError(t, err)
+	assert.Zero(t, empty.Hostnames)
+	assert.Zero(t, empty.EnabledHostnames)
+	assert.Zero(t, empty.DisabledHostnames)
 
 	first, err := s.Register(context.Background(), netip.MustParseAddr("192.168.1.10"))
 	require.NoError(t, err)
@@ -166,6 +174,8 @@ func TestUsageStats(t *testing.T) {
 	usage, err := s.UsageStats(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, uint64(4), usage.Hostnames)
+	assert.Equal(t, usage.Hostnames, usage.EnabledHostnames)
+	assert.Zero(t, usage.DisabledHostnames)
 	assert.Equal(t, uint64(3), usage.PrivateIPs)
 	assert.Equal(t, uint64(1), usage.ACMEActiveHostnames)
 	assert.Equal(t, time.Date(2026, time.August, 21, 12, 0, 0, 0, time.UTC), usage.Since)
@@ -191,6 +201,17 @@ func TestUsageStats(t *testing.T) {
 		{IP: "10.42.0.1", Hostnames: 1},
 		{IP: "172.16.2.3", Hostnames: 1},
 	}, usage.IPs)
+
+	require.NoError(t, s.Disable(context.Background(), first.Username, first.Password, first.Hostname))
+	mixed, err := s.UsageStats(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), mixed.EnabledHostnames)
+	assert.Equal(t, uint64(1), mixed.DisabledHostnames)
+	assert.Equal(t, mixed.Hostnames, mixed.EnabledHostnames+mixed.DisabledHostnames)
+
+	usage.EnabledHostnames--
+	usage.DisabledHostnames++
+	assert.Equal(t, usage, mixed, "disabling a hostname changes only the lifecycle counts")
 }
 
 func TestUsageStatsKeepsIPv6Separate(t *testing.T) {
