@@ -90,6 +90,21 @@ func TestHomepagePublicSuffixFAQ(t *testing.T) {
 	assert.Contains(t, response.Body.String(), "helping isolate cookies between different Lancert hostnames")
 }
 
+// TestHomepageRegistrationAndContactFAQ verifies the FAQ guidance for disabling registrations and contacting the project.
+func TestHomepageRegistrationAndContactFAQ(t *testing.T) {
+	api := newTestAPI(t)
+	response := perform(api.handler, http.MethodGet, "/", nil, nil)
+	require.Equal(t, http.StatusOK, response.Code)
+
+	body := response.Body.String()
+	assert.Contains(t, body, `<summary>How do I disable my registration?</summary>
+      <p>You can disable your registration with the <a href="/docs/cli#disable">Lancert CLI</a> or the <a href="/docs/api">API</a>. Use your existing registration credentials.</p>`)
+	assert.Contains(t, body, `<summary>Where can I ask a question or report a problem?</summary>
+      <p>Use the <a href="https://github.com/lucor/lancert">Lancert project on GitHub</a>. We’ll do our best to respond.</p>`)
+	assert.Contains(t, body, `<summary>How can I report abuse?</summary>
+      <p>At <a href="mailto:abuse@lancert.dev">abuse@lancert.dev</a>, we only handle abuse reports. Include the affected hostname and any relevant details. For other requests, see the answer above.</p>`)
+}
+
 func TestHomepageSupportSectionsAndLinks(t *testing.T) {
 	api := newTestAPI(t)
 	response := perform(api.handler, http.MethodGet, "/", nil, nil)
@@ -268,7 +283,45 @@ func TestPublicPages(t *testing.T) {
 		{"/docs", []string{"Documentation", "Lancert CLI", "Use your own ACME client", "CLI", "Let’s Encrypt", "Renewal", "Certbot", "Lego", "acme.sh", "/docs/api"}, nil},
 		{"/privacy", []string{"<h1>Privacy</h1>", `main { max-width:1040px`, "No cookies.", "We use Umami", "User-Agent", "a hash of your API key", "are public DNS records", "15 minutes", "are not deleted automatically", "cdn.jsdelivr.net"}, nil},
 		{"/terms", []string{"<h1>Terms of Service</h1>", `main { max-width:1040px`, "without a service-level agreement", "Acceptable use", "Credentials and public DNS", "does not revoke certificates", "mailto:abuse@lancert.dev", "Nothing in these terms excludes", `aria-current="page">Terms`}, nil},
-		{"/docs/cli", []string{"CLI Quickstart", "Install the CLI", "brew install lucor/tap/lancert", "go install go.lucor.dev/lancert-cli/cmd/lancert@latest", `aria-label="Target address"`, `aria-controls="target-discovery"`, `aria-selected="true">Discover`, "Detected private IP addresses:", "172.17.15.11 (utun4)", "192.168.0.9  (en0)", "Choose the address where your application is reachable, then run:", "lancert &lt;address&gt;", "lancert 192.168.1.50", "lancert fd12:3456:789a:1::25", "Let’s Encrypt", "rate limits", "lancert renew", "Prefer another ACME client"}, nil},
+		{
+			path: "/docs/cli",
+			contains: []string{
+				"CLI Quickstart",
+				"Install the CLI",
+				"brew install lucor/tap/lancert",
+				"go install go.lucor.dev/lancert-cli/cmd/lancert@latest",
+				`aria-label="Target address"`,
+				`aria-controls="target-discovery"`,
+				`aria-selected="true">Discover`,
+				"Detected private IP addresses:",
+				"172.17.15.11 (utun4)",
+				"192.168.0.9  (en0)",
+				"Choose the address where your application is reachable, then run:",
+				"lancert &lt;address&gt;",
+				"lancert 192.168.1.50",
+				"lancert fd12:3456:789a:1::25",
+				"Let’s Encrypt",
+				"rate limits",
+				"lancert renew",
+				"Disable a registration",
+				"existing locally managed registration",
+				"shows the registered hostname and asks for confirmation",
+				"lancert disable 192.168.1.50",
+				"lancert disable fd12:3456:789a:1::25",
+				"<code>--yes</code> to skip confirmation",
+				"lancert disable --yes 192.168.1.50",
+				"Disabling a registration is permanent.",
+				"withdraws the registration’s DNS records and prevents further DNS-01 updates",
+				"until their TTL expires",
+				"After the server confirms the change and local cleanup succeeds",
+				"<code>lancert list</code> no longer shows the registration and <code>lancert renew</code> skips it",
+				"Existing certificates, private keys, backups, and ACME account state stay on your machine",
+				"Disabling does not revoke issued certificates",
+				"Before disabling, save any certificate authority information you need to revoke certificates outside Lancert",
+				"<code>lancert &lt;private-ip&gt;</code> again creates a new registration with a new hostname",
+				"Prefer another ACME client",
+			},
+		},
 		{"/docs/acme-clients", []string{"Use your own ACME client", "Register the target IP", "one-time-secret", "Certbot", "Lego", "acme.sh", "Caddy", "Nginx", "Traefik", "Renew the certificate"}, nil},
 		{"/docs/api", []string{"api-reference", `data-url="/openapi.yaml"`, "Lancert v2", "POST /disable", "until their TTL expires", "does not revoke certificates"}, nil},
 		{"/status", []string{"lancert status", "Overview", "Adoption", "Registered hostnames", "DNS-01 active", "New hostnames", "With a Let's Encrypt certificate", "Network insights", "IPv4", "IPv6 ULA", "IPv4 /24", "IPv6 /64", "ACME client activity", "Certificate activity", "lancert-cli", "42"}, map[string]string{"Accept": "text/html"}},

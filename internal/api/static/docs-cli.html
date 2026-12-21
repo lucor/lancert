@@ -143,6 +143,18 @@ Private key: /home/alice/.config/lancert/certs/quiet-otter.lancert.dev/privkey.p
         <div class="terminal"><div class="terminal-bar"><i class="r"></i><i class="y"></i><i class="g"></i><span class="terminal-title">Terminal</span></div><pre>lancert renew</pre></div>
         <p>The CLI checks every locally managed certificate and renews those that are due.</p>
       </section>
+      <section class="step" id="disable">
+        <div class="step-head"><span class="step-number">05</span><h2>Disable a registration</h2></div>
+        <p>Use <code>lancert disable</code> with the private IP address of an existing locally managed registration. The CLI shows the registered hostname and asks for confirmation.</p>
+        <div class="terminal"><div class="terminal-bar"><i class="r"></i><i class="y"></i><i class="g"></i><span class="terminal-title">Terminal</span></div><pre>lancert disable 192.168.1.50
+lancert disable fd12:3456:789a:1::25</pre></div>
+        <p>For non-interactive use, pass <code>--yes</code> to skip confirmation.</p>
+        <div class="terminal"><div class="terminal-bar"><i class="r"></i><i class="y"></i><i class="g"></i><span class="terminal-title">Terminal</span></div><pre>lancert disable --yes 192.168.1.50</pre></div>
+        <div class="callout"><strong>Disabling a registration is permanent.</strong> Lancert withdraws the registration’s DNS records and prevents further DNS-01 updates. Cached DNS records may remain available until their TTL expires.</div>
+        <p>After the server confirms the change and local cleanup succeeds, <code>lancert list</code> no longer shows the registration and <code>lancert renew</code> skips it. Existing certificates, private keys, backups, and ACME account state stay on your machine.</p>
+        <p>Disabling does not revoke issued certificates. Before disabling, save any certificate authority information you need to revoke certificates outside Lancert.</p>
+        <p>Running <code>lancert &lt;private-ip&gt;</code> again creates a new registration with a new hostname.</p>
+      </section>
       <section class="step">
         <div class="step-head"><span class="step-number">↗</span><h2>Prefer another ACME client?</h2></div>
         <p>Use Lancert’s DNS service with Lego, Certbot, acme.sh, or another compatible client. <a href="/docs/acme-clients">Open the ACME client guide</a>.</p>
